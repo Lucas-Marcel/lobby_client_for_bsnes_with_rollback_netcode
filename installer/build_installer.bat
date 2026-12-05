@@ -1,0 +1,29 @@
+@echo off
+setlocal
+set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" (
+    echo [ERROR] Inno Setup 6 not found at "%ISCC%"
+    exit /b 1
+)
+
+for /f "tokens=3 delims= " %%v in ('findstr /C:"#define ROLLBACK_CLIENT_APP_VERSION" "%~dp0..\src\core\AppVersion.hpp"') do set "APP_VER=%%~v"
+if "%APP_VER%"=="" set "APP_VER=1.0.0"
+
+echo Building RollbackClientSetup-v%APP_VER%.exe...
+if not exist "%~dp0output" mkdir "%~dp0output"
+echo %APP_VER%> "%~dp0output\version.txt"
+"%ISCC%" /DAppVersion=%APP_VER% "%~dp0RollbackClientSetup.iss"
+if errorlevel 1 exit /b 1
+
+powershell -NoProfile -Command ^
+  "$exe = '%~dp0..\build\rollback_client.exe';" ^
+  "$setup = '%~dp0output\RollbackClientSetup-v%APP_VER%.exe';" ^
+  "$sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower();" ^
+  "$sz = (Get-Item $setup).Length;" ^
+  "$json = [ordered]@{ version='%APP_VER%'; exe_sha256=$sha; size=$sz; package_type='installer'; url='/api/update/download' } | ConvertTo-Json;" ^
+  "Set-Content -Path '%~dp0output\update_manifest.json' -Value $json -Encoding UTF8"
+
+echo.
+echo [OK] Installer ready: %~dp0output\RollbackClientSetup-v%APP_VER%.exe (v%APP_VER%)
+echo [OK] Version file:    %~dp0output\version.txt
+echo [OK] Update manifest: %~dp0output\update_manifest.json

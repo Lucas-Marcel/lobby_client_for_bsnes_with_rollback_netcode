@@ -1,0 +1,340 @@
+struct Program : Lock, Emulator::Platform {
+  Application::Namespace tr{"Program"};
+
+  //program.cpp
+  auto create() -> void;
+  auto main() -> void;
+  auto quit() -> void;
+
+  //platform.cpp
+  auto open(uint id, string name, vfs::file::mode mode, bool required) -> shared_pointer<vfs::file> override;
+  auto load(uint id, string name, string type, vector<string> options = {}) -> Emulator::Platform::Load override;
+  auto videoFrame(const uint16* data, uint pitch, uint width, uint height, uint scale) -> void override;
+  auto audioFrame(const double* samples, uint channels) -> void override;
+  auto inputPoll(uint port, uint device, uint input) -> int16 override;
+  auto inputRumble(uint port, uint device, uint input, bool enable) -> void override;
+
+  //game.cpp
+  auto load() -> void;
+  auto loadFile(string location) -> vector<uint8_t>;
+  auto loadSuperFamicom(string location) -> bool;
+  auto loadGameBoy(string location) -> bool;
+  auto loadBSMemory(string location) -> bool;
+  auto loadSufamiTurboA(string location) -> bool;
+  auto loadSufamiTurboB(string location) -> bool;
+  auto save() -> void;
+  auto reset() -> void;
+  auto power() -> void;
+  auto unload() -> void;
+  auto verified() const -> bool;
+
+  //game-pak.cpp
+  auto openPakSuperFamicom(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openPakGameBoy(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openPakBSMemory(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openPakSufamiTurboA(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openPakSufamiTurboB(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+
+  //game-rom.cpp
+  auto openRomSuperFamicom(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openRomGameBoy(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openRomBSMemory(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openRomSufamiTurboA(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+  auto openRomSufamiTurboB(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+
+  //paths.cpp
+  auto path(string type, string location, string extension = "") -> string;
+  auto gamePath() -> string;
+  auto cheatPath() -> string;
+  auto statePath() -> string;
+  auto screenshotPath() -> string;
+
+  //states.cpp
+  struct State {
+    string name;
+    uint64_t date;
+    static const uint Signature;
+  };
+  auto availableStates(string type) -> vector<State>;
+  auto hasState(string filename) -> bool;
+  auto loadStateData(string filename) -> vector<uint8_t>;
+  auto loadState(string filename) -> bool;
+  auto saveState(string filename) -> bool;
+  auto saveUndoState() -> bool;
+  auto saveRedoState() -> bool;
+  auto removeState(string filename) -> bool;
+  auto renameState(string from, string to) -> bool;
+
+  //movies.cpp
+  struct Movie {
+    enum Mode : uint { Inactive, Playing, Recording } mode = Mode::Inactive;
+    serializer state;
+    vector<int16> input;
+  } movie;
+  auto movieMode(Movie::Mode) -> void;
+  auto moviePlay() -> void;
+  auto movieRecord(bool fromBeginning) -> void;
+  auto movieStop() -> void;
+
+  //rewind.cpp
+  struct Rewind {
+    enum Mode : uint { Playing, Rewinding } mode = Mode::Playing;
+    vector<serializer> history;
+    uint length = 0;
+    uint frequency = 0;
+    uint counter = 0;  //in frames
+  } rewind;
+  auto rewindMode(Rewind::Mode) -> void;
+  auto rewindReset() -> void;
+  auto rewindRun() -> void;
+
+  // netplay.cpp
+  struct Netplay {
+    enum Mode : uint { Inactive, Running, Stress } mode = Mode::Inactive;
+    enum Device : uint { Gamepad = 1, Multitap = 3};
+    // netplay peer
+    struct Peer {
+      uint8 id = 0;
+      GekkoPlayerType type = GekkoLocalPlayer;
+      struct connection {
+        string addr;
+      } conn;
+    };
+    struct ChecksumRange {
+      uint offset = 0;
+      uint size = 0;
+    };
+    struct StateSnapshot {
+      bool valid = false;
+      int frame = 0;
+      uint32 checksum = 0;
+      vector<uint8> data;
+    };
+    struct Buttons {
+      union u {
+        struct btn {
+          uint16_t b      : 1;
+          uint16_t y      : 1;
+          uint16_t select : 1;
+          uint16_t start  : 1;
+          uint16_t up     : 1;
+          uint16_t down   : 1;
+          uint16_t left   : 1;
+          uint16_t right  : 1;
+          uint16_t a      : 1;
+          uint16_t x      : 1;
+          uint16_t l      : 1;
+          uint16_t r      : 1;
+        } btn;
+        int16 value;
+      } u;
+    };
+    enum SnesButton: uint {
+      Up, Down, Left, Right, B, A, Y, X, L, R, Select, Start, Count
+    };
+    vector<GekkoNetworkStats> netStats;
+    vector<Buttons> inputs;
+    vector<Peer> peers;
+    vector<StateSnapshot> stateCache;
+    vector<ChecksumRange> checksumRanges;
+    vector<Emulator::SerializeComponent> stateMap;
+    //only frames within the rollback window are ever compared; each slot holds a full state
+    enum : uint { StateCacheFrames = 32, DesyncDumpLimit = 3 };
+    string instance = "single";
+    string report;
+    bool detectDesyncs = false;
+    uint desyncCount = 0;
+    uint32 lastChecksum = 0;
+    uint crossPeerDesyncCount = 0;
+    struct ChatMsg {
+      string text;
+      uint64 timeMs = 0;
+    };
+    struct Chat {
+      bool typing = false;
+      string input;
+      vector<ChatMsg> messages;
+      uintptr_t sock = ~uintptr_t(0);
+      uint16 bridgePort = 7021;
+    } chat;
+    struct Stats {
+      uint64 lastFrameUs = 0;
+      double ftSumMs = 0.0;
+      uint ftCount = 0;
+      uint resimCount = 0;
+      uint rollbackFrames = 0;
+      uint64 lastHudMs = 0;
+      string strPerf;
+      string strPing;
+      string strJitter;
+      string strDelay;
+      string strRb;
+    } stats;
+    GekkoConfig config = {};
+    GekkoSession* session = nullptr;
+    uint counter = 0;
+    double speedScale = 1.0;
+    bool disconnected = false;
+    int disconnectReason = 0; // 1 = opponent closed window, 2 = network connection lost
+    uint64 disconnectTimeMs = 0;
+  } netplay;
+  auto netplayMode(Netplay::Mode) -> void;
+  auto netplayApplyDeterministicSettings() -> void;
+  auto netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay, vector<string>& remotes, vector<string>& spectator, bool detectDesyncs) -> void;
+  auto netplayStressStart(uint8 players, uint8 checkDistance) -> void;
+  auto netplayRandomInput(uint player) -> Netplay::Buttons;
+  auto netplayStop() -> void;
+  auto netplayRun() -> bool;
+  auto netplayDesyncPath() -> string;
+  auto netplayReport(const string& line) -> void;
+  auto netplayBeginDiagnostics(bool detectDesyncs) -> void;
+  auto netplayBuildStateMap() -> void;
+  auto netplayPrintStateMap() -> void;
+  auto netplayResetDesyncDirectory() -> void;
+  auto netplayStateChecksum(const uint8_t* data, uint size) -> uint32_t;
+  auto netplayCacheState(int frame, uint32 checksum, const uint8* data, uint size) -> void;
+  auto netplayReportLocalDesync(int frame, uint32 checksumA, const vector<uint8>& bufA, uint32 checksumB, const vector<uint8>& bufB) -> void;
+  auto netplayDumpState(int frame, const string& tag, uint32 checksum, const vector<uint8>& data) -> void;
+  auto netplayPollLocalInput(Netplay::Buttons& localInput) -> void;
+  auto netplayGetInput(uint port, uint device, uint button) -> int16;
+  auto netplayTimesync() -> void;
+  auto netplayPollChat() -> void;
+  auto netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+
+  //video.cpp
+  auto updateVideoDriver(Window parent) -> void;
+  auto updateVideoExclusive() -> void;
+  auto updateVideoBlocking() -> void;
+  auto updateVideoFlush() -> void;
+  auto updateVideoMonitor() -> void;
+  auto updateVideoFormat() -> void;
+  auto updateVideoShader() -> void;
+  auto updateVideoPalette() -> void;
+  auto updateVideoEffects() -> void;
+  auto toggleVideoFullScreen() -> void;
+  auto toggleVideoPseudoFullScreen() -> void;
+
+  //audio.cpp
+  auto updateAudioDriver(Window parent) -> void;
+  auto updateAudioExclusive() -> void;
+  auto updateAudioDevice() -> void;
+  auto updateAudioBlocking() -> void;
+  auto updateAudioDynamic() -> void;
+  auto updateAudioFrequency() -> void;
+  auto updateAudioLatency() -> void;
+  auto updateAudioEffects() -> void;
+
+  //input.cpp
+  auto updateInputDriver(Window parent) -> void;
+
+  //utility.cpp
+  auto openGame(BrowserDialog& dialog) -> string;
+  auto openFile(BrowserDialog& dialog) -> string;
+  auto saveFile(BrowserDialog& dialog) -> string;
+  auto selectPath() -> string;
+  auto showMessage(string text) -> void;
+  auto showFrameRate(string text) -> void;
+  auto updateStatus() -> void;
+  auto captureScreenshot() -> bool;
+  auto inactive() -> bool;
+  auto focused() -> bool;
+
+  //patch.cpp
+  auto appliedPatch() const -> bool;
+  auto applyPatchIPS(vector<uint8_t>& data, string location) -> bool;
+  auto applyPatchBPS(vector<uint8_t>& data, string location) -> bool;
+
+  //hacks.cpp
+  auto hackCompatibility() -> void;
+  auto hackPatchMemory(vector<uint8_t>& data) -> void;
+
+  //filter.cpp
+  auto filterSelect(uint& width, uint& height, uint scale) -> Filter::Render;
+
+  //viewport.cpp
+  auto viewportSize(uint& width, uint& height, uint scale) -> void;
+  auto viewportRefresh() -> void;
+
+public:
+  struct Game {
+    explicit operator bool() const { return (bool)location; }
+
+    string option;
+    string location;
+    string manifest;
+    Markup::Node document;
+    boolean patched;
+    boolean verified;
+  };
+
+  struct SuperFamicom : Game {
+    string title;
+    string region;
+    vector<uint8_t> program;
+    vector<uint8_t> data;
+    vector<uint8_t> expansion;
+    vector<uint8_t> firmware;
+  } superFamicom;
+
+  struct GameBoy : Game {
+    vector<uint8_t> program;
+  } gameBoy;
+
+  struct BSMemory : Game {
+    vector<uint8_t> program;
+  } bsMemory;
+
+  struct SufamiTurbo : Game {
+    vector<uint8_t> program;
+  } sufamiTurboA, sufamiTurboB;
+
+  vector<string> gameQueue;
+
+  uint32_t palette[32768];
+  uint32_t paletteDimmed[32768];
+
+  struct Screenshot {
+    const uint16* data = nullptr;
+    uint pitch  = 0;
+    uint width  = 0;
+    uint height = 0;
+    uint scale  = 0;
+  } screenshot;
+
+  bool frameAdvanceLock = false;
+
+  uint64 autoSaveTime;
+
+  uint64 statusTime;
+  string statusMessage;
+  string statusFrameRate;
+
+  bool startFullScreen = false;
+  bool netplayAutoStart = false;
+  uint16 netplayPort = 7000;
+  uint8 netplayLocalPlayer = 0;
+  uint8 netplayRollback = 8;
+  uint8 netplayDelay = 0;
+  vector<string> netplayPeers;
+  uint stressTestFrameLimit = 0;
+  bool stressTestEnabled = false;
+  uint8 stressTestCheckDistance = 8;
+  uint8 stressTestPlayers = 2;
+  uint64 stressTestSeed = 0;
+
+  struct Mute { enum : uint {
+    Always      = 1 << 1,
+    Unfocused   = 1 << 2,
+    FastForward = 1 << 3,
+    Rewind      = 1 << 4,
+    Modal       = 1 << 5,
+  };};
+  uint mute = 0;
+
+  bool fastForwarding = false;
+  bool rewinding = false;
+};
+
+extern Program program;

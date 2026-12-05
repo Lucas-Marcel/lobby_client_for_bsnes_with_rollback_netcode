@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+"""
+Standalone Rollback Client Lobby & Matchmaking Server
+- Zero external dependencies (Python 3 stdlib asyncio).
+- Runs alongside MAME-Midway-GGPO on the same cloud VM using separate ports:
+  * TCP Lobby & Matchmaking: 7078 (override with LOBBY_PORT)
+  * UDP STUN & US Relay:     7005 (override with UDP_PORT)
+"""
+
+import asyncio
+import json
+import logging
+import os
+import socket
+import time
+import urllib.request
+from typing import Dict, List, Optional, Set, Tuple
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="[%(asctime)s] [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("RollbackLobby")
+
+LOBBY_PORT = int(os.environ.get("LOBBY_PORT", "7078"))
+UDP_PORT = int(os.environ.get("UDP_PORT", "7005"))
+PUBLIC_IP_OVERRIDE = os.environ.get("RELAY_IP", "").strip()
+
+SA_COUNTRIES = {"BR", "AR", "CL", "UY", "PY", "BO", "PE", "EC", "CO", "VE"}
+
+
+def detect_public_ip() -> str:
+    if PUBLIC_IP_OVERRIDE:
+        return PUBLIC_IP_OVERRIDE
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as resp:
+                ip = resp.read().decode("utf-8").strip()
+                if ip:
+                    return ip
+        except Exception:
+            pass
+    return "127.0.0.1"
+
+
+def is_same_subnet(ip1: str, ip2: str) -> bool:
+    if not ip1 or not ip2:
+        return False
+    p1 = ip1.split(".")
+    p2 = ip2.split(".")
+    return len(p1) == 4 and len(p2) == 4 and p1[:3] == p2[:3]
+
+
+class ClientSession:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, client_id: str, ip: str):
+        self.reader = reader
+        self.writer = writer
+        self.client_id = client_id
+        self.ip = ip
+        self.lan_ip = ip
+        self.stun_ip: Optional[str] = None
+        self.stun_port: Optional[int] = None
+
+        self.name = "Player"
+        self.room = "rollback-main"
+        self.status = "AVAILABLE"
+        self.country = ""
+        self.avatar = 0
+        self.ping_ms = 24
+
+        self.opponent_id: Optional[str] = None
+        self.match_game = ""
+        self.match_emulator = "bsnes"
+        self.match_format = 2
+        self.is_match_p1 = False
+        self.hosting_game = ""
+        self.hosting_emulator = "bsnes"
+        self.hosting_delay = 0
+        self.hosting_mode = "P2P"
+
+        self.room_partner_id = ""
+        self.room_game = ""
+        self.room_emulator = "bsnes"
+        self.room_delay = 0
+        self.room_mode = "P2P"
+
+        self.is_relay_node = False
+
+    async def send(self, payload: dict) -> bool:
+        try:
+            data = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+            self.writer.write(data)
+            await self.writer.drain()
+            return True
+        except Exception:
+            return False
+
+
+class UDPRelayProtocol(asyncio.DatagramProtocol):
+    def __init__(self, server: "RollbackLobbyServer"):
+        self.server = server
+        self.transport = None
+
+    def connection_made(self, transport):
+        self.transport = transport
+        sock = transport.get_extra_info("socket")
+        if sock:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+            except Exception:
+                pass
+        logger.info(f"UDP STUN/Relay listening on 0.0.0.0:{UDP_PORT}")
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]):
+        # 1. STUN discovery
+        if data.startswith(b"STUN_PROBE:"):
+            try:
+                cid = data.decode("utf-8", errors="ignore").split(":", 1)[1].strip()
+                sess = self.server.clients.get(cid)
+                if sess:
+                    changed = (sess.stun_ip != addr[0] or sess.stun_port != addr[1])
+                    sess.stun_ip = addr[0]
+                    sess.stun_port = addr[1]
+                    if changed:
+                        logger.info(f"STUN: {sess.name} ({cid}) -> {addr[0]}:{addr[1]}")
+                    asyncio.create_task(sess.send({
+                        "type": "STUN_ACK",
+                        "stun_ip": addr[0],
+                        "stun_port": addr[1],
+                    }))
+                    self.transport.sendto(b"STUN_PONG", addr)
+            except Exception as e:
+                logger.error(f"STUN_PROBE error: {e}")
+            return
+
+        is_punch = data.startswith(b"ROLLBACK_PUNCH") or data.startswith(b"RELAY_PUNCH")
+        now_ts = time.time()
+
+        # 2. Fast-path known relay endpoint
+        mapping = self.server.endpoint_to_match.get(addr)
+        if mapping:
+            match, role = mapping
+            target_key = "p2_addr" if role == "p1" else "p1_addr"
+            match["last_activity"] = now_ts
+            if not is_punch:
+                target = match.get(target_key)
+                if target:
+                    self.transport.sendto(data, target)
+            return
+
+        # 3. Bind new/migrated endpoint to active relay match
+        for m in list(self.server.active_matches):
+            is_p1 = False
+            is_p2 = False
+            if m.get("p1_stun_addr") and addr == m["p1_stun_addr"]:
+                is_p1 = True
+            elif m.get("p2_stun_addr") and addr == m["p2_stun_addr"]:
+                is_p2 = True
+            elif m["p1_ip"] != "0.0.0.0" and m["p2_ip"] != "0.0.0.0" and m["p1_ip"] != m["p2_ip"]:
+                if addr[0] == m["p1_ip"]:
+                    is_p1 = True
+                elif addr[0] == m["p2_ip"]:
+                    is_p2 = True
+            elif data.startswith(b"RELAY_PUNCH:"):
+                slot = data.decode("utf-8", errors="ignore").split(":", 1)[1].strip()
+                if slot == "1" and not m.get("p1_addr"):
+                    is_p1 = True
+                elif slot == "2" and not m.get("p2_addr"):
+                    is_p2 = True
+
+            if is_p1:
+                old = m.get("p1_addr")
+                if old and old in self.server.endpoint_to_match:
+                    del self.server.endpoint_to_match[old]
+                m["p1_addr"] = addr
+                self.server.endpoint_to_match[addr] = (m, "p1")
+                m["last_activity"] = now_ts
+                logger.info(f"UDP Relay: Bound P1 {m['p1_name']} -> {addr}")
+                if not is_punch and m.get("p2_addr"):
+                    self.transport.sendto(data, m["p2_addr"])
+                return
+            if is_p2:
+                old = m.get("p2_addr")
+                if old and old in self.server.endpoint_to_match:
+                    del self.server.endpoint_to_match[old]
+                m["p2_addr"] = addr
+                self.server.endpoint_to_match[addr] = (m, "p2")
+                m["last_activity"] = now_ts
+                logger.info(f"UDP Relay: Bound P2 {m['p2_name']} -> {addr}")
+                if not is_punch and m.get("p1_addr"):
+                    self.transport.sendto(data, m["p1_addr"])
+                return
+
+
+class RollbackLobbyServer:
+    def __init__(self):
+        self.clients: Dict[str, ClientSession] = {}
+        self.rooms: Dict[str, Set[str]] = {}
+        self.relays: Dict[str, dict] = {}
+        self.active_matches: List[dict] = []
+        self.endpoint_to_match: Dict[Tuple[str, int], Tuple[dict, str]] = {}
+        self.public_ip = detect_public_ip()
+        self._next_id = 1
+
+    async def resolve_country(self, session: ClientSession, ip: str):
+        if ip.startswith(("127.", "10.", "192.168.", "172.16.", "172.17.")):
+            session.country = "BR"
+            return
+        try:
+            def _fetch():
+                with urllib.request.urlopen(f"http://ip-api.com/json/{ip}?fields=countryCode", timeout=2.0) as r:
+                    return json.loads(r.read().decode("utf-8")).get("countryCode", "")
+            code = await asyncio.to_thread(_fetch)
+            if code:
+                session.country = code
+                await self.broadcast_player_list(session.room)
+        except Exception:
+            session.country = session.country or "US"
+
+    async def broadcast_room(self, room: str, payload: dict):
+        for cid in list(self.rooms.get(room, ())):
+            sess = self.clients.get(cid)
+            if sess and not sess.is_relay_node:
+                await sess.send(payload)
+
+    async def broadcast_player_list(self, room: str):
+        players = []
+        for cid in list(self.rooms.get(room, ())):
+            s = self.clients.get(cid)
+            if s and not s.is_relay_node:
+                players.append({
+                    "id": s.client_id,
+                    "name": s.name,
+                    "status": s.status,
+                    "country": s.country or "US",
+                    "avatar": s.avatar,
+                    "ping": s.ping_ms,
+                })
+        await self.broadcast_room(room, {"type": "PLAYERS", "players": players})
+
+    async def broadcast_open_hosts(self, room: str):
+        hosts = []
+        for cid in list(self.rooms.get(room, ())):
+            s = self.clients.get(cid)
+            if s and not s.is_relay_node and s.hosting_game:
+                hosts.append({
+                    "host_id": s.client_id,
+                    "host_name": s.name,
+                    "emulator": s.hosting_emulator,
+                    "game": s.hosting_game,
+                    "delay": s.hosting_delay,
+                })
+        await self.broadcast_room(room, {"type": "OPEN_HOSTS", "hosts": hosts})
+
+    async def broadcast_live_matches(self, room: str):
+        matches = []
+        for cid in list(self.rooms.get(room, ())):
+            s = self.clients.get(cid)
+            if s and not s.is_relay_node and s.status == "PLAYING" and s.is_match_p1 and s.opponent_id:
+                opp = self.clients.get(s.opponent_id)
+                if opp:
+                    matches.append({
+                        "id": f"{s.client_id}_{opp.client_id}",
+                        "p1_name": s.name,
+                        "p2_name": opp.name,
+                        "p1_country": s.country or "US",
+                        "p2_country": opp.country or "US",
+                        "emulator": s.match_emulator,
+                        "game": s.match_game,
+                        "format": f"FT{s.match_format}" if s.match_format in (2, 3) else "Free",
+                    })
+        await self.broadcast_room(room, {"type": "LIVE_MATCHES", "matches": matches})
+
+    def remove_matches_for_client(self, client_id: str):
+        kept = []
+        for m in self.active_matches:
+            if m.get("p1_id") == client_id or m.get("p2_id") == client_id:
+                for k in ("p1_addr", "p2_addr"):
+                    ep = m.get(k)
+                    if ep and ep in self.endpoint_to_match:
+                        del self.endpoint_to_match[ep]
+            else:
+                kept.append(m)
+        self.active_matches = kept
+
+    async def start_match_pair(
+        self,
+        host_sess: ClientSession,
+        join_sess: ClientSession,
+        emulator: str,
+        game: str,
+        delay: int,
+        match_format: int,
+        mode: str,
+    ):
+        host_sess.hosting_game = ""
+        host_sess.room_partner_id = ""
+        join_sess.room_partner_id = ""
+        host_sess.status = "PLAYING"
+        join_sess.status = "PLAYING"
+        host_sess.opponent_id = join_sess.client_id
+        join_sess.opponent_id = host_sess.client_id
+        host_sess.is_match_p1 = True
+        join_sess.is_match_p1 = False
+        host_sess.match_game = game
+        join_sess.match_game = game
+        host_sess.match_emulator = emulator
+        join_sess.match_emulator = emulator
+        host_sess.match_format = match_format
+        join_sess.match_format = match_format
+
+        p1_pub = host_sess.stun_ip or host_sess.ip
+        p2_pub = join_sess.stun_ip or join_sess.ip
+        same_pub = (p1_pub == p2_pub)
+
+        host_local_port = 7000
+        join_local_port = 7000
+
+        if mode == "P2P" and same_pub:
+            if host_sess.lan_ip == join_sess.lan_ip:
+                host_target_ip, join_target_ip = "127.0.0.1", "127.0.0.1"
+                host_local_port, host_remote_port = 7000, 7002
+                join_local_port, join_remote_port = 7002, 7000
+                active_mode = "LAN"
+            else:
+                host_target_ip, join_target_ip = join_sess.lan_ip, host_sess.lan_ip
+                host_remote_port, join_remote_port = 7000, 7000
+                active_mode = "LAN"
+        elif mode == "P2P":
+            host_target_ip = join_sess.stun_ip or join_sess.ip
+            host_remote_port = join_sess.stun_port or 7000
+            join_target_ip = host_sess.stun_ip or host_sess.ip
+            join_remote_port = host_sess.stun_port or 7000
+            active_mode = "P2P"
+        else:
+            relay_ip = self.public_ip
+            relay_port = UDP_PORT
+            relay_match = {
+                "p1_id": host_sess.client_id,
+                "p1_name": host_sess.name,
+                "p1_ip": p1_pub,
+                "p1_stun_addr": (host_sess.stun_ip, host_sess.stun_port) if host_sess.stun_ip else None,
+                "p2_id": join_sess.client_id,
+                "p2_name": join_sess.name,
+                "p2_ip": p2_pub,
+                "p2_stun_addr": (join_sess.stun_ip, join_sess.stun_port) if join_sess.stun_ip else None,
+                "p1_addr": None,
+                "p2_addr": None,
+                "last_activity": time.time(),
+            }
+            both_sa = (host_sess.country in SA_COUNTRIES) and (join_sess.country in SA_COUNTRIES)
+            br_relay = self.relays.get("BR")
+            dispatched_br = False
+            if both_sa and br_relay:
+                dispatched_br = await br_relay["session"].send({"type": "NEW_RELAY_MATCH", "match": {
+                    "p1_id": host_sess.client_id,
+                    "p1_name": host_sess.name,
+                    "p1_ip": p1_pub,
+                    "p2_id": join_sess.client_id,
+                    "p2_name": join_sess.name,
+                    "p2_ip": p2_pub,
+                }})
+                if dispatched_br:
+                    relay_ip = br_relay["ip"]
+                    relay_port = br_relay["port"]
+                    logger.info(f"MATCH_START [RELAY BR]: {host_sess.name} <-> {join_sess.name} via {relay_ip}:{relay_port}")
+                else:
+                    logger.warning("BR relay TCP connection lost; falling back to US relay.")
+                    self.relays.pop("BR", None)
+            if not dispatched_br:
+                self.active_matches.append(relay_match)
+                logger.info(f"MATCH_START [RELAY US]: {host_sess.name} <-> {join_sess.name} via {relay_ip}:{relay_port}")
+
+            host_target_ip = relay_ip
+            join_target_ip = relay_ip
+            host_remote_port = relay_port
+            join_remote_port = relay_port
+            active_mode = "RELAY"
+
+        await host_sess.send({
+            "type": "MATCH_START",
+            "role": "HOST",
+            "mode": active_mode,
+            "opponent_id": join_sess.client_id,
+            "opponent_name": join_sess.name,
+            "opponent_ip": host_target_ip,
+            "local_port": host_local_port,
+            "remote_port": host_remote_port,
+            "delay": delay,
+            "format": match_format,
+            "emulator": emulator,
+            "game": game,
+        })
+        await join_sess.send({
+            "type": "MATCH_START",
+            "role": "JOIN",
+            "mode": active_mode,
+            "opponent_id": host_sess.client_id,
+            "opponent_name": host_sess.name,
+            "opponent_ip": join_target_ip,
+            "local_port": join_local_port,
+            "remote_port": join_remote_port,
+            "delay": delay,
+            "format": match_format,
+            "emulator": emulator,
+            "game": game,
+        })
+        await self.broadcast_open_hosts(host_sess.room)
+        await self.broadcast_live_matches(host_sess.room)
+        await self.broadcast_player_list(host_sess.room)
+
+    async def handle_message(self, session: ClientSession, msg: dict):
+        mtype = msg.get("type", "")
+
+        if mtype == "LOGIN":
+            session.name = str(msg.get("name", "Player"))[:20]
+            session.room = str(msg.get("room", "rollback-main"))
+            session.status = str(msg.get("status", "AVAILABLE"))
+            session.lan_ip = str(msg.get("lan_ip", session.ip))
+            session.avatar = int(msg.get("avatar", 0))
+            session.country = ""
+            if session.ip.startswith(("127.", "10.", "192.168.", "172.16.", "172.17.")):
+                session.country = str(msg.get("country", "BR")) or "BR"
+            else:
+                asyncio.create_task(self.resolve_country(session, session.ip))
+
+            # Evict duplicate names only within the same room
+            for eid, es in list(self.clients.items()):
+                if eid != session.client_id and not es.is_relay_node and es.room == session.room and es.name == session.name:
+                    try:
+                        es.writer.close()
+                    except Exception:
+                        pass
+                    self.clients.pop(eid, None)
+                    self.rooms.get(es.room, set()).discard(eid)
+
+            self.rooms.setdefault(session.room, set()).add(session.client_id)
+            await session.send({
+                "type": "WELCOME",
+                "id": session.client_id,
+                "name": session.name,
+                "room": session.room,
+                "ip": session.ip,
+                "udp_port": UDP_PORT,
+            })
+            await self.broadcast_player_list(session.room)
+            await self.broadcast_open_hosts(session.room)
+            await self.broadcast_live_matches(session.room)
+
+        elif mtype == "STATUS":
+            session.status = str(msg.get("status", "AVAILABLE"))
+            await self.broadcast_player_list(session.room)
+
+        elif mtype == "AVATAR":
+            session.avatar = int(msg.get("avatar", 0))
+            await self.broadcast_player_list(session.room)
+
+        elif mtype == "CHAT":
+            text = str(msg.get("text", "")).strip()
+            if text:
+                await self.broadcast_room(session.room, {"type": "CHAT", "sender": session.name, "text": text})
+
+        elif mtype == "CHALLENGE_REQ":
+            target = self.clients.get(str(msg.get("target_id", "")))
+            if target:
+                await target.send({
+                    "type": "CHALLENGE_INCOMING",
+                    "from_id": session.client_id,
+                    "from_name": session.name,
+                    "emulator": msg.get("emulator", "bsnes"),
+                    "game": msg.get("game", ""),
+                    "format": int(msg.get("format", 2)),
+                    "delay": int(msg.get("delay", 2)),
+                    "mode": msg.get("mode", "P2P"),
+                })
+
+        elif mtype == "CHALLENGE_RESP":
+            challenger = self.clients.get(str(msg.get("from_id", "")))
+            if not challenger:
+                return
+            if msg.get("accept", False):
+                await self.start_match_pair(
+                    challenger,
+                    session,
+                    str(msg.get("emulator", "bsnes")),
+                    str(msg.get("game", "")),
+                    int(msg.get("delay", 2)),
+                    int(msg.get("format", 2)),
+                    str(msg.get("mode", "P2P")),
+                )
+            else:
+                await challenger.send({
+                    "type": "CHALLENGE_REJECTED",
+                    "from_name": session.name,
+                    "reason": "Challenge declined.",
+                })
+
+        elif mtype == "HOST_OPEN":
+            session.hosting_emulator = str(msg.get("emulator", "bsnes"))
+            session.hosting_game = str(msg.get("game", ""))
+            session.hosting_delay = int(msg.get("delay", 2))
+            session.hosting_mode = str(msg.get("mode", "P2P"))
+            await self.broadcast_open_hosts(session.room)
+
+        elif mtype == "HOST_CANCEL":
+            session.hosting_game = ""
+            await self.broadcast_open_hosts(session.room)
+
+        elif mtype == "HOST_JOIN":
+            host = self.clients.get(str(msg.get("host_id", "")))
+            if not host or not host.hosting_game:
+                return
+            host.room_partner_id = session.client_id
+            session.room_partner_id = host.client_id
+            host.room_game = host.hosting_game
+            host.room_emulator = host.hosting_emulator
+            host.room_delay = host.hosting_delay
+            host.room_mode = host.hosting_mode
+            host.hosting_game = ""
+            payload = {
+                "type": "ROOM_JOINED",
+                "host_id": host.client_id,
+                "host_name": host.name,
+                "guest_id": session.client_id,
+                "guest_name": session.name,
+                "game": host.room_game,
+                "mode": host.room_mode,
+                "delay": host.room_delay,
+            }
+            await host.send(payload)
+            await session.send(payload)
+            await self.broadcast_open_hosts(session.room)
+
+        elif mtype == "ROOM_CHAT":
+            text = str(msg.get("text", "")).strip()
+            if text:
+                payload = {"type": "ROOM_CHAT", "sender": session.name, "text": text}
+                await session.send(payload)
+                partner = self.clients.get(session.room_partner_id)
+                if partner:
+                    await partner.send(payload)
+
+        elif mtype == "ROOM_LEAVE":
+            session.hosting_game = ""
+            partner = self.clients.get(session.room_partner_id)
+            session.room_partner_id = ""
+            if partner:
+                partner.room_partner_id = ""
+                await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} left the match room."})
+            await self.broadcast_open_hosts(session.room)
+
+        elif mtype == "ROOM_START":
+            guest = self.clients.get(session.room_partner_id)
+            if guest:
+                await self.start_match_pair(
+                    session,
+                    guest,
+                    session.room_emulator,
+                    session.room_game,
+                    session.room_delay,
+                    2,
+                    session.room_mode,
+                )
+
+        elif mtype == "MATCH_CHAT":
+            text = str(msg.get("text", "")).strip()
+            if text:
+                payload = {"type": "MATCH_CHAT", "sender": session.name, "text": text}
+                await session.send(payload)
+                if session.opponent_id and session.opponent_id in self.clients:
+                    await self.clients[session.opponent_id].send(payload)
+
+        elif mtype == "MATCH_FINISH":
+            session.status = "AVAILABLE"
+            opp_id = session.opponent_id
+            session.opponent_id = None
+            session.is_match_p1 = False
+            self.remove_matches_for_client(session.client_id)
+            if opp_id and opp_id in self.clients:
+                opp = self.clients[opp_id]
+                opp.status = "AVAILABLE"
+                opp.opponent_id = None
+                opp.is_match_p1 = False
+            await self.broadcast_live_matches(session.room)
+            await self.broadcast_player_list(session.room)
+
+        elif mtype == "RELAY_REGISTER":
+            session.is_relay_node = True
+            region = str(msg.get("region", "BR"))
+            self.relays[region] = {
+                "ip": str(msg.get("public_ip", session.ip)),
+                "port": int(msg.get("port", UDP_PORT)),
+                "session": session,
+            }
+            logger.info(f"Registered Regional Relay [{region}] -> {self.relays[region]['ip']}:{self.relays[region]['port']}")
+
+        elif mtype == "RELAY_PING":
+            await session.send({"type": "RELAY_PONG"})
+
+    async def handle_http_request(self, first_line: str, writer: asyncio.StreamWriter):
+        import hashlib, os, glob
+        parts = first_line.split()
+        path = parts[1] if len(parts) >= 2 else "/"
+        updates_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updates")
+        manifest_path = os.path.join(updates_dir, "update_manifest.json")
+
+        async def send_http(status: str, ctype: str, body: bytes):
+            hdr = (
+                f"HTTP/1.1 {status}\r\n"
+                f"Content-Type: {ctype}\r\n"
+                f"Content-Length: {len(body)}\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode("utf-8")
+            writer.write(hdr + body)
+            await writer.drain()
+
+        if path == "/api/version":
+            if os.path.isfile(manifest_path):
+                with open(manifest_path, "rb") as f:
+                    await send_http("200 OK", "application/json", f.read())
+                return
+            ver_file = os.path.join(updates_dir, "version.txt")
+            setups = sorted(glob.glob(os.path.join(updates_dir, "RollbackClientSetup-*.exe")))
+            pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
+            if os.path.isfile(ver_file) and os.path.isfile(pkg):
+                with open(ver_file, "r", encoding="utf-8") as vf:
+                    ver = vf.read().strip()
+                exe_path = os.path.join(updates_dir, "rollback_client.exe")
+                hash_target = exe_path if os.path.isfile(exe_path) else pkg
+                h = hashlib.sha256()
+                with open(hash_target, "rb") as hf:
+                    for chunk in iter(lambda: hf.read(65536), b""):
+                        h.update(chunk)
+                payload = json.dumps({
+                    "version": ver,
+                    "exe_sha256": h.hexdigest(),
+                    "size": os.path.getsize(pkg),
+                    "package_type": "installer" if setups else "exe",
+                    "url": "/api/update/download",
+                }).encode("utf-8")
+                await send_http("200 OK", "application/json", payload)
+                return
+            await send_http("404 Not Found", "text/plain", b"No update manifest")
+            return
+
+        if path == "/api/update/download":
+            setups = sorted(glob.glob(os.path.join(updates_dir, "RollbackClientSetup-*.exe")))
+            pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
+            if os.path.isfile(pkg):
+                with open(pkg, "rb") as f:
+                    await send_http("200 OK", "application/octet-stream", f.read())
+                return
+            await send_http("404 Not Found", "text/plain", b"No update package")
+            return
+
+        await send_http("404 Not Found", "text/plain", b"Not Found")
+
+    async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        peer = writer.get_extra_info("peername")
+        ip = peer[0] if peer else "127.0.0.1"
+        cid = f"c{self._next_id}"
+        self._next_id += 1
+        session = ClientSession(reader, writer, cid, ip)
+        self.clients[cid] = session
+
+        try:
+            first_chunk = await reader.readline()
+            if not first_chunk:
+                return
+            first_text = first_chunk.decode("utf-8", errors="ignore").strip()
+            if first_text.startswith("GET ") and " HTTP/" in first_text:
+                while True:
+                    hdr_line = await reader.readline()
+                    if not hdr_line or hdr_line in (b"\r\n", b"\n"):
+                        break
+                await self.handle_http_request(first_text, writer)
+                return
+
+            if first_text:
+                try:
+                    msg = json.loads(first_text)
+                    await self.handle_message(session, msg)
+                except Exception:
+                    pass
+
+            while True:
+                line = await reader.readline()
+                if not line:
+                    break
+                text = line.decode("utf-8", errors="ignore").strip()
+                if not text:
+                    continue
+                try:
+                    msg = json.loads(text)
+                except Exception:
+                    continue
+                await self.handle_message(session, msg)
+        except Exception:
+            pass
+        finally:
+            self.clients.pop(cid, None)
+            self.rooms.get(session.room, set()).discard(cid)
+            for reg, info in list(self.relays.items()):
+                if info.get("session") is session:
+                    self.relays.pop(reg, None)
+            if session.opponent_id and session.opponent_id in self.clients:
+                opp = self.clients[session.opponent_id]
+                opp.status = "AVAILABLE"
+                opp.opponent_id = None
+                await opp.send({"type": "OPPONENT_DISCONNECTED", "name": session.name, "reason": "APP_CLOSED"})
+            if session.room_partner_id and session.room_partner_id in self.clients:
+                partner = self.clients[session.room_partner_id]
+                partner.room_partner_id = ""
+                await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} disconnected."})
+            self.remove_matches_for_client(cid)
+            await self.broadcast_open_hosts(session.room)
+            await self.broadcast_live_matches(session.room)
+            await self.broadcast_player_list(session.room)
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def cleanup_loop(self):
+        while True:
+            await asyncio.sleep(15)
+            now = time.time()
+            stale = [m for m in self.active_matches if (now - m.get("last_activity", now)) > 120]
+            for m in stale:
+                self.remove_matches_for_client(m["p1_id"])
+
+    async def start(self):
+        loop = asyncio.get_running_loop()
+        await loop.create_datagram_endpoint(lambda: UDPRelayProtocol(self), local_addr=("0.0.0.0", UDP_PORT))
+        server = await asyncio.start_server(self.handle_client, "0.0.0.0", LOBBY_PORT)
+        logger.info(f"Rollback Lobby TCP listening on 0.0.0.0:{LOBBY_PORT} (Public IP: {self.public_ip})")
+        asyncio.create_task(self.cleanup_loop())
+        async with server:
+            await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(RollbackLobbyServer().start())
