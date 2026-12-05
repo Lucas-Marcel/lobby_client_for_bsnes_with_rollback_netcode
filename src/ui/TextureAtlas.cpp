@@ -1,0 +1,711 @@
+#include "ui/TextureAtlas.hpp"
+
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winhttp.h>
+#endif
+
+#include "ui/avatar_bitmaps.h"
+#include "ui/flag_bitmaps.h"
+#include "ui/sidebar_bitmaps.h"
+
+namespace client::ui {
+
+namespace {
+
+/// High-quality premultiplied-alpha area-averaging downsampler so 256x256 icons
+/// render at 68x68 without bilinear aliasing/jaggies or dark edge fringes.
+std::vector<uint32_t> downsample_argb_area(const uint32_t* src, int src_w, int src_h, int dst_w, int dst_h) {
+    std::vector<uint32_t> dst(static_cast<size_t>(dst_w) * dst_h, 0);
+    const float scale_x = static_cast<float>(src_w) / static_cast<float>(dst_w);
+    const float scale_y = static_cast<float>(src_h) / static_cast<float>(dst_h);
+
+    for (int dy = 0; dy < dst_h; ++dy) {
+        const float sy0 = dy * scale_y;
+        const float sy1 = (dy + 1) * scale_y;
+        const int iy0 = std::max(0, static_cast<int>(std::floor(sy0)));
+        const int iy1 = std::min(src_h - 1, static_cast<int>(std::floor(sy1)));
+
+        for (int dx = 0; dx < dst_w; ++dx) {
+            const float sx0 = dx * scale_x;
+            const float sx1 = (dx + 1) * scale_x;
+            const int ix0 = std::max(0, static_cast<int>(std::floor(sx0)));
+            const int ix1 = std::min(src_w - 1, static_cast<int>(std::floor(sx1)));
+
+            float acc_a = 0.0f;
+            float acc_r = 0.0f;
+            float acc_g = 0.0f;
+            float acc_b = 0.0f;
+            float total_w = 0.0f;
+
+            for (int sy = iy0; sy <= iy1; ++sy) {
+                const float wy = std::min(sy1, static_cast<float>(sy + 1)) - std::max(sy0, static_cast<float>(sy));
+                if (wy <= 0.0f) continue;
+
+                for (int sx = ix0; sx <= ix1; ++sx) {
+                    const float wx = std::min(sx1, static_cast<float>(sx + 1)) - std::max(sx0, static_cast<float>(sx));
+                    if (wx <= 0.0f) continue;
+
+                    const float w = wx * wy;
+                    const uint32_t px = src[sy * src_w + sx];
+                    const float a = static_cast<float>((px >> 24) & 0xFF) / 255.0f;
+                    const float r = static_cast<float>((px >> 16) & 0xFF);
+                    const float g = static_cast<float>((px >> 8) & 0xFF);
+                    const float b = static_cast<float>(px & 0xFF);
+
+                    acc_a += a * w;
+                    acc_r += r * a * w;
+                    acc_g += g * a * w;
+                    acc_b += b * a * w;
+                    total_w += w;
+                }
+            }
+
+            if (total_w > 0.0f && acc_a > 1e-5f) {
+                const float avg_a = acc_a / total_w;
+                const uint32_t out_a = static_cast<uint32_t>(std::clamp(std::lround(avg_a * 255.0f), 0L, 255L));
+                const uint32_t out_r = static_cast<uint32_t>(std::clamp(std::lround(acc_r / acc_a), 0L, 255L));
+                const uint32_t out_g = static_cast<uint32_t>(std::clamp(std::lround(acc_g / acc_a), 0L, 255L));
+                const uint32_t out_b = static_cast<uint32_t>(std::clamp(std::lround(acc_b / acc_a), 0L, 255L));
+                dst[dy * dst_w + dx] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
+            }
+        }
+    }
+
+    return dst;
+}
+
+/// Generates a crisp 68x68 filmstrip Replays icon (4x supersampled for smooth anti-aliasing)
+/// matching the matte light-gray style of the other top-bar icons.
+std::vector<uint32_t> generate_filmstrip_icon(int size) {
+    const int ss = 4;
+    const int w = size * ss;
+    const int h = size * ss;
+    std::vector<uint32_t> hi(static_cast<size_t>(w) * h, 0);
+
+    auto inside_rounded_rect = [](float x, float y, float x0, float y0, float x1, float y1, float r) -> bool {
+        if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+        const float cx = std::clamp(x, x0 + r, x1 - r);
+        const float cy = std::clamp(y, y0 + r, y1 - r);
+        const float dx = x - cx;
+        const float dy = y - cy;
+        return (dx * dx + dy * dy) <= (r * r);
+    };
+
+    const float fx0 = w * 0.12f, fy0 = h * 0.20f;
+    const float fx1 = w * 0.88f, fy1 = h * 0.80f;
+    const float fr  = w * 0.07f;
+
+    // Two inner film frames
+    const float in_y0 = h * 0.34f, in_y1 = h * 0.66f;
+    const float f1x0 = w * 0.20f, f1x1 = w * 0.47f;
+    const float f2x0 = w * 0.53f, f2x1 = w * 0.80f;
+    const float ir = w * 0.025f;
+
+    for (int y = 0; y < h; ++y) {
+        const float py = y + 0.5f;
+        for (int x = 0; x < w; ++x) {
+            const float px = x + 0.5f;
+            if (!inside_rounded_rect(px, py, fx0, fy0, fx1, fy1, fr)) {
+                continue;
+            }
+
+            // Cut out top & bottom sprocket holes (5 holes per row)
+            bool cutout = false;
+            for (int i = 0; i < 5; ++i) {
+                const float hx0 = w * (0.18f + i * 0.145f);
+                const float hx1 = hx0 + w * 0.07f;
+                if (inside_rounded_rect(px, py, hx0, h * 0.24f, hx1, h * 0.30f, w * 0.015f) ||
+                    inside_rounded_rect(px, py, hx0, h * 0.70f, hx1, h * 0.76f, w * 0.015f)) {
+                    cutout = true;
+                    break;
+                }
+            }
+
+            // Cut out the two inner film frames
+            if (!cutout && (
+                inside_rounded_rect(px, py, f1x0, in_y0, f1x1, in_y1, ir) ||
+                inside_rounded_rect(px, py, f2x0, in_y0, f2x1, in_y1, ir))) {
+                cutout = true;
+            }
+
+            if (!cutout) {
+                hi[y * w + x] = 0xFF919191u; // Exact match with sidebar_bitmaps.h icons
+            }
+        }
+    }
+
+    return downsample_argb_area(hi.data(), w, h, size, size);
+}
+
+/// Generates a crisp 68x68 user-bust Profile icon (Option B, 4x supersampled)
+/// in 0xFF919191 matching the matte light-gray style of the other top-bar icons.
+std::vector<uint32_t> generate_profile_icon(int size) {
+    const int ss = 4;
+    const int w = size * ss;
+    const int h = size * ss;
+    std::vector<uint32_t> hi(static_cast<size_t>(w) * h, 0);
+
+    const float cx = w * 0.50f;
+    const float head_cy = h * 0.31f;
+    const float head_r  = w * 0.165f;
+
+    const float sh_rx = w * 0.31f;
+    const float sh_ry = h * 0.27f;
+    const float sh_by = h * 0.80f;
+    const float bot_y = h * 0.85f;
+    const float cr    = w * 0.04f;
+
+    for (int y = 0; y < h; ++y) {
+        const float py = y + 0.5f;
+        for (int x = 0; x < w; ++x) {
+            const float px = x + 0.5f;
+            const float dx = px - cx;
+
+            // Head circle
+            const float hdy = py - head_cy;
+            const bool in_head = (dx * dx + hdy * hdy) <= (head_r * head_r);
+
+            // Shoulders dome + flat rounded base
+            bool in_shoulders = false;
+            if (py <= sh_by) {
+                const float nx = dx / sh_rx;
+                const float ny = (sh_by - py) / sh_ry;
+                in_shoulders = (ny >= 0.0f) && (nx * nx + ny * ny <= 1.0f);
+            } else if (py <= bot_y) {
+                const float x0 = cx - sh_rx;
+                const float x1 = cx + sh_rx;
+                if (px >= x0 && px <= x1) {
+                    if (py <= bot_y - cr) {
+                        in_shoulders = true;
+                    } else {
+                        const float ccx = std::clamp(px, x0 + cr, x1 - cr);
+                        const float ccy = bot_y - cr;
+                        const float cdx = px - ccx;
+                        const float cdy = py - ccy;
+                        in_shoulders = (cdx * cdx + cdy * cdy) <= (cr * cr);
+                    }
+                }
+            }
+
+            if (in_head || in_shoulders) {
+                hi[y * w + x] = 0xFF919191u;
+            }
+        }
+    }
+
+    return downsample_argb_area(hi.data(), w, h, size, size);
+}
+
+/// Generates a crisp 68x68 ROMs folder icon (4x supersampled)
+/// in 0xFF919191 matching the matte light-gray style of the other top-bar icons.
+std::vector<uint32_t> generate_folder_icon(int size) {
+    const int ss = 4;
+    const int w = size * ss;
+    const int h = size * ss;
+    std::vector<uint32_t> hi(static_cast<size_t>(w) * h, 0);
+
+    auto inside_rounded_rect = [](float px, float py, float x0, float y0, float x1, float y1, float r) -> bool {
+        if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+        const float cx = std::clamp(px, x0 + r, x1 - r);
+        const float cy = std::clamp(py, y0 + r, y1 - r);
+        const float dx = px - cx;
+        const float dy = py - cy;
+        return (dx * dx + dy * dy) <= (r * r);
+    };
+
+    const float fx0 = w * 0.13f;
+    const float fx1 = w * 0.87f;
+    const float tab_y0 = h * 0.21f;
+    const float tab_x1 = w * 0.45f;
+    const float body_y0 = h * 0.29f;
+    const float body_y1 = h * 0.79f;
+    const float r = w * 0.055f;
+    const float tr = w * 0.045f;
+
+    const float gap_y0 = h * 0.365f;
+    const float gap_y1 = h * 0.395f;
+    const float gap_x0 = w * 0.165f;
+    const float gap_x1 = w * 0.835f;
+
+    for (int y = 0; y < h; ++y) {
+        const float py = y + 0.5f;
+        for (int x = 0; x < w; ++x) {
+            const float px = x + 0.5f;
+            const bool in_tab = inside_rounded_rect(px, py, fx0, tab_y0, tab_x1, body_y0 + tr, tr);
+            const bool in_body = inside_rounded_rect(px, py, fx0, body_y0, fx1, body_y1, r);
+            const bool in_gap = (px >= gap_x0 && px <= gap_x1 && py >= gap_y0 && py <= gap_y1);
+            if ((in_tab || in_body) && !in_gap) {
+                hi[y * w + x] = 0xFF919191u;
+            }
+        }
+    }
+
+    return downsample_argb_area(hi.data(), w, h, size, size);
+}
+
+/// Generates a crisp 4x-supersampled triangle arrow icon in 0xFFFFFFFF (tintable via ImDrawList::AddImage).
+std::vector<uint32_t> generate_triangle_arrow_icon(int size, bool point_left) {
+    const int ss = 4;
+    const int w = size * ss;
+    const int h = size * ss;
+    std::vector<uint32_t> hi(static_cast<size_t>(w) * h, 0);
+
+    const float x_left  = w * 0.24f;
+    const float x_right = w * 0.76f;
+    const float cy      = h * 0.50f;
+    const float half_h  = h * 0.34f;
+    const float span_x  = x_right - x_left;
+
+    for (int y = 0; y < h; ++y) {
+        const float py = y + 0.5f;
+        const float ady = std::fabs(py - cy);
+        if (ady > half_h) continue;
+        const float t = ady / half_h; // 0 at apex/center, 1 at top/bottom corners
+        for (int x = 0; x < w; ++x) {
+            const float px = x + 0.5f;
+            if (point_left) {
+                const float min_x = x_left + t * span_x;
+                if (px >= min_x && px <= x_right) {
+                    hi[y * w + x] = 0xFFFFFFFFu;
+                }
+            } else {
+                const float max_x = x_right - t * span_x;
+                if (px >= x_left && px <= max_x) {
+                    hi[y * w + x] = 0xFFFFFFFFu;
+                }
+            }
+        }
+    }
+
+    return downsample_argb_area(hi.data(), w, h, size, size);
+}
+
+/// Generates a crisp 4x-supersampled open-eye icon in 0xFF919191 matching the other icons.
+std::vector<uint32_t> generate_eye_icon(int size) {
+    const int ss = 4;
+    const int w = size * ss;
+    const int h = size * ss;
+    std::vector<uint32_t> hi(static_cast<size_t>(w) * h, 0);
+
+    const float cx = w * 0.5f;
+    const float cy = h * 0.5f;
+    const float half_w = w * 0.42f;
+    const float max_h  = h * 0.27f;
+    const float ring_outer = w * 0.17f;
+    const float ring_inner = w * 0.11f;
+    const float pupil_r    = w * 0.065f;
+
+    for (int y = 0; y < h; ++y) {
+        const float dy = (y + 0.5f) - cy;
+        for (int x = 0; x < w; ++x) {
+            const float dx = (x + 0.5f) - cx;
+            const float nx = std::fabs(dx) / half_w;
+            if (nx >= 1.0f) continue;
+
+            // Smooth almond eye contour: y_bound = max_h * (1 - nx^2)
+            const float y_bound = max_h * (1.0f - nx * nx);
+            const float ady = std::fabs(dy);
+            if (ady > y_bound) continue;
+
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            // Outer eye rim, inner iris ring, or center pupil
+            const bool on_rim   = (ady >= y_bound * 0.62f);
+            const bool on_iris  = (dist <= ring_outer && dist >= ring_inner);
+            const bool on_pupil = (dist <= pupil_r);
+
+            if (on_rim || on_iris || on_pupil) {
+                hi[y * w + x] = 0xFFCBD5E1u;
+            }
+        }
+    }
+
+    return downsample_argb_area(hi.data(), w, h, size, size);
+}
+
+} // namespace
+
+TextureAtlas::~TextureAtlas() {
+    shutdown();
+}
+
+bool TextureAtlas::init(SDL_Renderer* renderer) {
+    shutdown();
+    if (!renderer) {
+        return false;
+    }
+    m_renderer = renderer;
+
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+
+    constexpr int kNavIconSize = 68;
+    auto make_nav_icon = [&](const uint32_t* src, int w, int h) -> SDL_Texture* {
+        const auto filtered = downsample_argb_area(src, w, h, kNavIconSize, kNavIconSize);
+        return create_argb_texture(renderer, filtered.data(), kNavIconSize, kNavIconSize);
+    };
+
+    icon_settings        = make_nav_icon(s_icon_settings_data, s_sidebar_btn_w, s_sidebar_btn_h);
+    icon_controller      = make_nav_icon(s_icon_controller_data, s_sidebar_btn_w, s_sidebar_btn_h);
+    icon_play_offline    = make_nav_icon(s_icon_playoffline_data, s_sidebar_btn_w, s_sidebar_btn_h);
+    {
+        const auto filmstrip = generate_filmstrip_icon(kNavIconSize);
+        icon_replays = create_argb_texture(renderer, filmstrip.data(), kNavIconSize, kNavIconSize);
+    }
+    {
+        const auto profile = generate_profile_icon(kNavIconSize);
+        icon_player_settings = create_argb_texture(renderer, profile.data(), kNavIconSize, kNavIconSize);
+    }
+    {
+        const auto folder = generate_folder_icon(kNavIconSize);
+        icon_roms_folder = create_argb_texture(renderer, folder.data(), kNavIconSize, kNavIconSize);
+    }
+    {
+        const auto eye = generate_eye_icon(32);
+        icon_spectators = create_argb_texture(renderer, eye.data(), 32, 32);
+    }
+    {
+        const auto arr_l = generate_triangle_arrow_icon(24, true);
+        icon_arrow_left = create_argb_texture(renderer, arr_l.data(), 24, 24);
+        const auto arr_r = generate_triangle_arrow_icon(24, false);
+        icon_arrow_right = create_argb_texture(renderer, arr_r.data(), 24, 24);
+    }
+
+    {
+        const auto av_small = downsample_argb_area(s_status_avail_data, s_status_avail_w, s_status_avail_h, 20, 20);
+        status_available = create_argb_texture(renderer, av_small.data(), 20, 20);
+        const auto un_small = downsample_argb_area(s_status_unavail_data, s_status_unavail_w, s_status_unavail_h, 20, 20);
+        status_unavailable = create_argb_texture(renderer, un_small.data(), 20, 20);
+    }
+
+    constexpr std::array<const char*, 15> kCountries = {
+        "AR", "BR", "CA", "CL", "DE", "ES", "FR", "GB", "IT", "JP", "KR", "MX", "PE", "US", "UY"
+    };
+    for (const char* code : kCountries) {
+        if (const uint32_t* data = get_embedded_flag_data(code)) {
+            m_flags[code] = create_argb_texture(renderer, data, s_flag_w, s_flag_h);
+        }
+    }
+
+    start_worker();
+    return true;
+}
+
+void TextureAtlas::shutdown() {
+    stop_worker();
+
+    auto destroy = [](SDL_Texture*& tex) {
+        if (tex) {
+            SDL_DestroyTexture(tex);
+            tex = nullptr;
+        }
+    };
+
+    destroy(icon_settings);
+    destroy(icon_controller);
+    destroy(icon_play_offline);
+    destroy(icon_replays);
+    destroy(icon_player_settings);
+    destroy(icon_roms_folder);
+    destroy(icon_spectators);
+    destroy(icon_arrow_left);
+    destroy(icon_arrow_right);
+    destroy(status_available);
+    destroy(status_unavailable);
+
+    for (auto& [code, tex] : m_flags) {
+        destroy(tex);
+    }
+    m_flags.clear();
+
+    for (auto& [stem, tex] : m_thumbnails) {
+        destroy(tex);
+    }
+    m_thumbnails.clear();
+    m_renderer = nullptr;
+}
+
+SDL_Texture* TextureAtlas::flag(const std::string& country_code) const {
+    auto it = m_flags.find(country_code);
+    return (it != m_flags.end()) ? it->second : nullptr;
+}
+
+namespace {
+
+std::string sanitize_libretro_name(const std::string& name) {
+    std::string out = name;
+    for (char& ch : out) {
+        switch (ch) {
+            case '&': case '*': case '/': case ':': case '`':
+            case '<': case '>': case '?': case '\\': case '|':
+                ch = '_';
+                break;
+            default: break;
+        }
+    }
+    return out;
+}
+
+std::string url_encode_utf8(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() * 3);
+    for (unsigned char c : s) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            char buf[4];
+            std::snprintf(buf, sizeof(buf), "%%%02X", c);
+            out.append(buf);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> build_libretro_stem_candidates(const std::string& stem) {
+    std::vector<std::string> out;
+    out.push_back(stem);
+    // No-Intro / Libretro moves leading "The " -> ", The" before " - " or " ("
+    if (stem.rfind("The ", 0) == 0) {
+        const std::string rest = stem.substr(4);
+        const auto dash = rest.find(" - ");
+        const auto paren = rest.find(" (");
+        size_t split = std::string::npos;
+        if (dash != std::string::npos && paren != std::string::npos) split = std::min(dash, paren);
+        else if (dash != std::string::npos) split = dash;
+        else if (paren != std::string::npos) split = paren;
+        if (split != std::string::npos) {
+            out.push_back(rest.substr(0, split) + ", The" + rest.substr(split));
+        } else {
+            out.push_back(rest + ", The");
+        }
+    }
+    return out;
+}
+
+bool download_libretro_png(const std::string& rom_stem, const std::filesystem::path& out_path) {
+#ifdef _WIN32
+    HINTERNET hSession = WinHttpOpen(
+        L"RollbackClient/1.0",
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+    if (!hSession) return false;
+
+    HINTERNET hConnect = WinHttpConnect(hSession, L"raw.githubusercontent.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
+    const auto stem_candidates = build_libretro_stem_candidates(rom_stem);
+    static constexpr const char* kCategories[] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
+    bool ok = false;
+
+    for (const auto& candidate : stem_candidates) {
+        const std::string encoded_name = url_encode_utf8(sanitize_libretro_name(candidate)) + ".png";
+        for (const char* cat : kCategories) {
+            const std::string path_utf8 =
+                std::string("/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/") +
+                cat + "/" + encoded_name;
+            const std::wstring wpath(path_utf8.begin(), path_utf8.end());
+
+            HINTERNET hReq = WinHttpOpenRequest(
+                hConnect, L"GET", wpath.c_str(), nullptr,
+                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE
+            );
+            if (!hReq) continue;
+
+        if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hReq, nullptr)) {
+            DWORD status = 0;
+            DWORD status_sz = sizeof(status);
+            WinHttpQueryHeaders(
+                hReq,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX,
+                &status,
+                &status_sz,
+                WINHTTP_NO_HEADER_INDEX
+            );
+
+            if (status == 200) {
+                std::vector<char> body;
+                DWORD avail = 0;
+                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    const size_t old_sz = body.size();
+                    body.resize(old_sz + avail);
+                    DWORD read_bytes = 0;
+                    if (!WinHttpReadData(hReq, body.data() + old_sz, avail, &read_bytes)) break;
+                    body.resize(old_sz + read_bytes);
+                }
+                if (body.size() >= 8 &&
+                    static_cast<unsigned char>(body[0]) == 0x89 &&
+                    body[1] == 'P' && body[2] == 'N' && body[3] == 'G') {
+                    std::error_code ec;
+                    std::filesystem::create_directories(out_path.parent_path(), ec);
+                    const auto tmp = out_path.string() + ".tmp";
+                    std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+                    if (ofs.is_open()) {
+                        ofs.write(body.data(), static_cast<std::streamsize>(body.size()));
+                        ofs.close();
+                        std::filesystem::rename(tmp, out_path, ec);
+                        ok = !ec;
+                    }
+                }
+            }
+        }
+            WinHttpCloseHandle(hReq);
+            if (ok) break;
+        }
+        if (ok) break;
+    }
+
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return ok;
+#else
+    (void)rom_stem;
+    (void)out_path;
+    return false;
+#endif
+}
+
+} // namespace
+
+void TextureAtlas::start_worker() {
+    stop_worker();
+    m_stop_worker = false;
+    m_dl_thread = std::thread([this]() {
+        for (;;) {
+            std::string stem;
+            {
+                std::unique_lock<std::mutex> lock(m_dl_mutex);
+                m_dl_cv.wait(lock, [this]() { return m_stop_worker || !m_dl_queue.empty(); });
+                if (m_stop_worker) break;
+                stem = std::move(m_dl_queue.front());
+                m_dl_queue.pop_front();
+            }
+            const std::filesystem::path out_path =
+                std::filesystem::path("assets") / "thumbnails" / "bsnes" / (stem + ".png");
+            if (download_libretro_png(stem, out_path)) {
+                std::lock_guard<std::mutex> lock(m_dl_mutex);
+                m_dl_ready[stem] = out_path.string();
+            }
+        }
+    });
+}
+
+void TextureAtlas::stop_worker() {
+    m_stop_worker = true;
+    m_dl_cv.notify_all();
+    if (m_dl_thread.joinable()) {
+        m_dl_thread.join();
+    }
+    std::lock_guard<std::mutex> lock(m_dl_mutex);
+    m_dl_queue.clear();
+    m_dl_attempted.clear();
+    m_dl_ready.clear();
+}
+
+SDL_Texture* TextureAtlas::thumbnail(const std::string& rom_stem) const {
+    if (!m_renderer || rom_stem.empty()) return nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_dl_mutex);
+        auto rit = m_dl_ready.find(rom_stem);
+        if (rit != m_dl_ready.end()) {
+            const std::string ready_path = std::move(rit->second);
+            m_dl_ready.erase(rit);
+            SDL_Texture* tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, ready_path.c_str());
+            if (tex) {
+                m_thumbnails[rom_stem] = tex;
+                return tex;
+            }
+        }
+    }
+
+    auto it = m_thumbnails.find(rom_stem);
+    if (it != m_thumbnails.end()) {
+        return it->second;
+    }
+
+    const std::string p1 = "assets/thumbnails/bsnes/" + rom_stem + ".png";
+    const std::string p2 = "../assets/thumbnails/bsnes/" + rom_stem + ".png";
+    SDL_Texture* tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p1.c_str());
+    if (!tex) {
+        tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p2.c_str());
+    }
+    if (tex) {
+        m_thumbnails.emplace(rom_stem, tex);
+        return tex;
+    }
+
+    // Queue background fetch from Libretro thumbnails CDN
+    {
+        std::lock_guard<std::mutex> lock(m_dl_mutex);
+        if (m_dl_attempted.insert(rom_stem).second) {
+            m_dl_queue.push_back(rom_stem);
+            m_dl_cv.notify_one();
+        }
+    }
+    return nullptr;
+}
+
+SDL_Texture* TextureAtlas::load_png(SDL_Renderer* renderer, const char* path) {
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    stbi_uc* pixels = stbi_load(path, &w, &h, &channels, 4);
+    if (!pixels) {
+        return nullptr;
+    }
+
+    SDL_Texture* tex = SDL_CreateTexture(
+        renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STATIC,
+        w,
+        h
+    );
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_UpdateTexture(tex, nullptr, pixels, w * 4);
+    }
+    stbi_image_free(pixels);
+    return tex;
+}
+
+SDL_Texture* TextureAtlas::create_argb_texture(SDL_Renderer* renderer, const uint32_t* pixels, int w, int h) {
+    if (!pixels || w <= 0 || h <= 0) {
+        return nullptr;
+    }
+    SDL_Texture* tex = SDL_CreateTexture(
+        renderer,
+        SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STATIC,
+        w,
+        h
+    );
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_UpdateTexture(tex, nullptr, pixels, w * static_cast<int>(sizeof(uint32_t)));
+    }
+    return tex;
+}
+
+} // namespace client::ui

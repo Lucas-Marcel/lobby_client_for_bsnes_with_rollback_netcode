@@ -1,0 +1,105 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "ui/LobbyState.hpp"
+
+namespace client::netcode {
+
+struct MatchStartInfo {
+    std::string role = "HOST"; // "HOST" or "JOIN"
+    std::string mode = "P2P";
+    std::string opponent_name;
+    std::string opponent_ip;
+    int local_port = 7000;
+    int remote_port = 7001;
+    int delay = 2;
+    int format = 2;
+    std::string emulator = "mame";
+    std::string game;
+};
+
+struct LobbyClientCallbacks {
+    std::function<void(const ui::IncomingChallenge&)> on_incoming_challenge;
+    std::function<void(const MatchStartInfo&)> on_match_start;
+    std::function<void(const std::string&)> on_system_message;
+    std::function<void(const std::string&, const std::string&)> on_match_chat;
+    std::function<void(const std::string&, const std::string&)> on_opponent_disconnected;
+};
+
+/// Non-blocking newline-delimited TCP JSON client for lobby_server.py (port 7077).
+/// Automatically connects and retries in the background without blocking the UI.
+class LobbyClient {
+public:
+    LobbyClient();
+    ~LobbyClient();
+
+    LobbyClient(const LobbyClient&) = delete;
+    LobbyClient& operator=(const LobbyClient&) = delete;
+
+    void set_callbacks(LobbyClientCallbacks callbacks);
+
+    /// Polls socket I/O, auto-connects/reconnects, and updates `state`.
+    void poll(ui::LobbyState& state);
+
+    void disconnect(ui::LobbyState& state);
+
+    void send_chat(const std::string& text);
+    void send_challenge(const ui::ChallengeDraft& draft);
+    void send_challenge_response(const ui::IncomingChallenge& inc, bool accept);
+    void send_host_open(const std::string& game, int delay, const std::string& mode = "P2P");
+    void send_host_cancel();
+    void send_host_join(const std::string& host_id);
+    void send_room_chat(const std::string& text);
+    void send_room_start();
+    void send_room_leave();
+    void send_status(bool available);
+    void send_avatar(int avatar_idx);
+    void send_match_chat(const std::string& text);
+    void send_match_finish();
+
+    /// Sends a UDP STUN_PROBE:<id> packet to the lobby server's UDP port (7000)
+    /// so the server learns our NAT-mapped public IP and port.
+    void send_stun_probe(const ui::LobbyState& state);
+
+    /// Pre-punches the UDP NAT pinhole (or registers with the UDP relay) from
+    /// `local_port` toward `remote_ip:remote_port` before launching the emulator.
+    static void punch_peer(
+        int local_port,
+        const std::string& remote_ip,
+        int remote_port,
+        const std::string& mode,
+        bool is_host
+    );
+
+    void set_in_match(bool in_match) { m_in_match = in_match; }
+    bool is_connected() const { return m_connected; }
+    bool is_stun_confirmed() const { return m_stun_confirmed; }
+
+private:
+    void try_connect(ui::LobbyState& state);
+    void send_login(const ui::LobbyState& state);
+    void handle_line(const std::string& line, ui::LobbyState& state);
+    void send_json_line(const std::string& json_str);
+
+    uintptr_t m_socket = ~static_cast<uintptr_t>(0);
+    bool m_wsa_init = false;
+    bool m_connected = false;
+    bool m_connecting = false;
+    bool m_stun_confirmed = false;
+    bool m_in_match = false;
+    std::string m_self_name;
+    std::string m_my_id;
+    std::string m_public_ip;
+    std::string m_server_host;
+    int m_server_udp_port = 7005;
+    std::string m_recv_buf;
+    std::chrono::steady_clock::time_point m_last_attempt{};
+    std::chrono::steady_clock::time_point m_last_stun{};
+    LobbyClientCallbacks m_callbacks;
+};
+
+} // namespace client::netcode

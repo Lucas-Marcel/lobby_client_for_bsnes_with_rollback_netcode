@@ -1,0 +1,882 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
+
+auto Program::netplayMode(Netplay::Mode mode) -> void {
+    if(netplay.mode == mode) return;
+    if(mode == Netplay::Running || mode == Netplay::Stress) {
+        // disable input when unfocused
+        inputSettings.blockInput.setChecked();
+    }
+    netplay.mode = mode;
+    presentation.updateNetplayMenuLock(mode == Netplay::Running || mode == Netplay::Stress);
+}
+
+auto Program::netplayApplyDeterministicSettings() -> void {
+    emulator->configure("Hacks/Entropy", "None");
+    emulator->configure("Hacks/Hotfixes", "true");
+    emulator->configure("Hacks/CPU/Overclock", "100");
+    emulator->configure("Hacks/CPU/FastMath", "false");
+    emulator->configure("Hacks/PPU/Fast", "true");
+    emulator->configure("Hacks/PPU/NoSpriteLimit", "false");
+    emulator->configure("Hacks/PPU/NoVRAMBlocking", "false");
+    emulator->configure("Hacks/PPU/RenderCycle", "512");
+    emulator->configure("Hacks/DSP/Fast", "true");
+    emulator->configure("Hacks/DSP/Cubic", "false");
+    emulator->configure("Hacks/DSP/EchoShadow", "false");
+    emulator->configure("Hacks/Coprocessor/DelayedSync", "true");
+    emulator->configure("Hacks/Coprocessor/PreferHLE", "false");
+    emulator->configure("Hacks/SA1/Overclock", "100");
+    emulator->configure("Hacks/SuperFX/Overclock", "100");
+}
+
+auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay, vector<string>& remotes, vector<string> &spectators, bool detectDesyncs) -> void {
+    if(netplay.mode != Netplay::Mode::Inactive) return;
+
+    netplay.instance = {"p", port};
+
+    int numPlayers = remotes.size();
+
+    // add local player
+    if(local < 5) numPlayers++;
+
+    const int inpBufferLength = numPlayers > 2 ? 5 : numPlayers;
+    for(int i = 0; i < inpBufferLength; i++) {
+        netplay.inputs.append(Netplay::Buttons());
+    }
+
+    // connect controllers
+    emulator->connect(0, Netplay::Device::Gamepad);
+    emulator->connect(1, numPlayers > 2 ? Netplay::Device::Multitap : Netplay::Device::Gamepad);
+
+    // force deterministic emulator settings so all peers match
+    netplayApplyDeterministicSettings();
+
+    // power cycle with deterministic settings
+    emulator->power();
+
+    // calculate state size AFTER power with forced settings
+    const int stateSize = emulator->serialize(0).size();
+
+    netplay.config.num_players = numPlayers;
+    netplay.config.input_size = sizeof(Netplay::Buttons);
+    netplay.config.state_size = stateSize;
+    netplay.config.max_spectators = spectators.size();
+    netplay.config.max_input_prediction_window = rollback;
+    netplay.config.spectator_delay = 5 * 60;
+    netplay.config.desync_detection = detectDesyncs;
+
+    netplay.netStats.resize(inpBufferLength);
+    netplayBeginDiagnostics(detectDesyncs);
+    netplayReport({"session: ", emulator->title(), " port ", port, " local ", local, " players ", numPlayers,
+        " rollback ", rollback, " delay ", delay, " state ", stateSize, " bytes",
+        detectDesyncs ? "" : " (desync detection off)"});
+
+    bool isSpectating = local >= numPlayers;
+
+    gekko_create(&netplay.session, isSpectating ? GekkoSpectateSession : GekkoGameSession);
+    gekko_start(netplay.session, &netplay.config);
+    gekko_net_adapter_set(netplay.session, gekko_default_adapter(port));
+
+    if(!isSpectating) {
+        // add all players in index order
+        int remoteIdx = 0;
+        for(int i = 0; i < numPlayers; i++) {
+            auto peer = Netplay::Peer();
+            if(i == local) {
+                peer.type = GekkoLocalPlayer;
+                peer.id = gekko_add_actor(netplay.session, GekkoLocalPlayer, nullptr);
+            } else {
+                peer.type = GekkoRemotePlayer;
+                peer.conn.addr = remotes[remoteIdx++];
+                auto addr = GekkoNetAddress{ (void*)peer.conn.addr.data(), peer.conn.addr.size() };
+                peer.id = gekko_add_actor(netplay.session, GekkoRemotePlayer, &addr);
+            }
+            netplay.peers.append(peer);
+        }
+        gekko_set_local_delay(netplay.session, local, delay);
+
+        // add spectators
+        for(int i = 0; i < spectators.size(); i++) {
+            auto peer = Netplay::Peer();
+            peer.type = GekkoSpectator;
+            peer.conn.addr = spectators[i];
+            auto addr = GekkoNetAddress{ (void*)peer.conn.addr.data(), peer.conn.addr.size() };
+            peer.id = gekko_add_actor(netplay.session, GekkoSpectator, &addr);
+            netplay.peers.append(peer);
+        }
+    } else {
+        // spectator: connect to the host player
+        auto peer = Netplay::Peer();
+        peer.type = GekkoRemotePlayer;
+        peer.conn.addr = remotes[0];
+        auto addr = GekkoNetAddress{ (void*)peer.conn.addr.data(), peer.conn.addr.size() };
+        peer.id = gekko_add_actor(netplay.session, GekkoRemotePlayer, &addr);
+        netplay.peers.append(peer);
+    }
+
+    netplayMode(Netplay::Running);
+
+#ifdef _WIN32
+    if(netplay.chat.sock != ~uintptr_t(0)) {
+        closesocket((SOCKET)netplay.chat.sock);
+        netplay.chat.sock = ~uintptr_t(0);
+    }
+    SOCKET cs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if(cs != INVALID_SOCKET) {
+        int opt = 1;
+        setsockopt(cs, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+        u_long nb = 1;
+        ioctlsocket(cs, FIONBIO, &nb);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons((u_short)(port + 20));
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if(bind(cs, (sockaddr*)&addr, sizeof(addr)) == 0) {
+            netplay.chat.sock = (uintptr_t)cs;
+            netplay.chat.bridgePort = (uint16)(port + 21);
+        } else {
+            closesocket(cs);
+        }
+    }
+#endif
+}
+
+auto Program::netplayStop() -> void {
+    if (netplay.mode == Netplay::Mode::Inactive) return;
+
+    netplayMode(Netplay::Inactive);
+    
+    gekko_destroy(&netplay.session);
+    netplay.session = nullptr; 
+
+    netplay.config = {};
+    netplay.counter = 0;
+    netplay.speedScale = 1.0;
+    netplay.disconnected = false;
+    netplay.disconnectReason = 0;
+    netplay.disconnectTimeMs = 0;
+
+    netplay.peers.reset();
+    netplay.inputs.reset();
+    netplay.netStats.reset();
+    netplay.stateCache.reset();
+    netplay.checksumRanges.reset();
+    netplay.chat.typing = false;
+    netplay.chat.input = "";
+    netplay.chat.messages.reset();
+    netplay.stats = {};
+#ifdef _WIN32
+    if(netplay.chat.sock != ~uintptr_t(0)) {
+        closesocket((SOCKET)netplay.chat.sock);
+        netplay.chat.sock = ~uintptr_t(0);
+    }
+#endif
+    netplayLogger.stop();
+
+    inputSettings.pauseEmulation.setChecked();
+
+    video.setBlocking(settings.video.blocking);
+    audio.setBlocking(settings.audio.blocking);
+    program.mute &= ~Mute::Always;
+
+    // restore normal audio speed
+    Emulator::audio.setSpeedScale(1.0);
+}
+
+auto Program::netplayRun() -> bool {
+    if (netplay.mode != Netplay::Mode::Running && netplay.mode != Netplay::Mode::Stress) return false;
+
+    if(netplay.mode == Netplay::Running && netplay.disconnected) {
+        audio.clear();
+        viewportRefresh();
+        usleep(16 * 1000);
+        const uint64 elapsedMs = chrono::millisecond() - netplay.disconnectTimeMs;
+        bool confirm = false;
+#ifdef _WIN32
+        if(focused()) {
+            confirm = ((GetAsyncKeyState(VK_RETURN) & 0x8000) != 0)
+                   || ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
+                   || ((GetAsyncKeyState(VK_SPACE)  & 0x8000) != 0);
+        }
+#endif
+        if(confirm || elapsedMs >= 5000) {
+            netplayStop();
+            quit();
+            return true;
+        }
+        return true;
+    }
+
+    if(netplay.mode == Netplay::Running) {
+        gekko_network_poll(netplay.session);
+        const uint64 nowUs = chrono::microsecond();
+        if(netplay.stats.lastFrameUs != 0 && nowUs > netplay.stats.lastFrameUs) {
+            netplay.stats.ftSumMs += double(nowUs - netplay.stats.lastFrameUs) / 1000.0;
+            netplay.stats.ftCount++;
+        }
+        netplay.stats.lastFrameUs = nowUs;
+    }
+
+    netplay.counter++;
+
+    if(stressTestFrameLimit && netplay.counter >= stressTestFrameLimit) {
+        netplayLogger.log({"[netplay] finished after ", netplay.counter, " frames, ",
+            netplay.desyncCount, " local resim desync(s), final checksum ", hex(netplay.lastChecksum, 8L), "\n"});
+        netplayStop();
+        quit();
+        return true;
+    }
+
+    if(netplay.mode == Netplay::Running) {
+        netplayTimesync();
+    }
+
+    for(int i = 0; i < netplay.peers.size(); i++) {
+        auto& peer = netplay.peers[i];
+        switch(peer.type) {
+        case GekkoLocalPlayer: {
+            Netplay::Buttons input = {};
+            if(netplay.mode == Netplay::Stress) {
+                input = netplayRandomInput(peer.id);
+            } else {
+                netplayPollLocalInput(input);
+            }
+            gekko_add_local_input(netplay.session, peer.id, &input);
+            break;
+        }
+        case GekkoRemotePlayer:
+            gekko_network_stats(netplay.session, peer.id, &netplay.netStats[peer.id]);
+            break;
+        case GekkoSpectator:
+            break;
+        }
+    }
+    
+    int count = 0;
+    auto events = gekko_session_events(netplay.session, &count);
+    for(int i = 0; i < count; i++) {
+        auto event = events[i];
+        switch(event->type) {
+        case GekkoPlayerDisconnected:
+            showMessage("Match Ended - Connection Lost");
+            netplayLogger.log({"[netplay] peer disconnected: ", event->data.disconnected.handle, "\n"});
+            if(!netplay.disconnected) {
+                netplay.disconnected = true;
+                netplay.disconnectReason = 2;
+                netplay.disconnectTimeMs = chrono::millisecond();
+            }
+            break;
+        case GekkoPlayerConnected:
+            showMessage({"Peer Connected: ", event->data.connected.handle});
+            netplayLogger.log({"[netplay] peer connected: ", event->data.connected.handle, "\n"});
+            break;
+        case GekkoSessionStarted:
+            showMessage({"Netplay Session Started"});
+            netplayLogger.log("[netplay] session started\n");
+            break;
+        case GekkoDesyncDetected: {
+            auto& desync = event->data.desynced;
+            showMessage({"Desync Detected! Frame: ", desync.frame, " Peer: ", desync.remote_handle});
+            netplayReport({"cross-peer desync frame ", desync.frame, " peer ", desync.remote_handle,
+                " local ", hex(desync.local_checksum, 8L), " remote ", hex(desync.remote_checksum, 8L)});
+
+            uint slotIndex = netplay.stateCache.size() ? (uint)desync.frame % netplay.stateCache.size() : 0;
+            if(netplay.stateCache.size() && netplay.stateCache[slotIndex].valid
+            && netplay.stateCache[slotIndex].frame == desync.frame) {
+                if(++netplay.crossPeerDesyncCount <= Netplay::DesyncDumpLimit) {
+                    netplayDumpState(desync.frame, "netplay-local", desync.local_checksum, netplay.stateCache[slotIndex].data);
+                }
+            } else {
+                netplayReport({"  frame ", desync.frame, " state no longer cached"});
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    count = 0;
+    auto updates = gekko_update_session(netplay.session, &count);
+    for (int i = 0; i < count; i++) {
+        auto ev = updates[i];
+        auto serial = serializer();
+
+        switch (ev->type) {
+        case GekkoSaveEvent:
+            serial = emulator->serialize(0);
+            *ev->data.save.checksum = netplay.detectDesyncs ? netplayStateChecksum(serial.data(), serial.size()) : 0;
+            *ev->data.save.state_len = serial.size();
+            memcpy(ev->data.save.state, serial.data(), serial.size());
+            netplayCacheState(ev->data.save.frame, *ev->data.save.checksum, serial.data(), serial.size());
+            break;
+        case GekkoLoadEvent:
+            serial = serializer(ev->data.load.state, ev->data.load.state_len);
+            emulator->unserialize(serial);
+            program.mute |= Mute::Always;
+            emulator->setRollback(true);
+            netplay.stats.resimCount++;
+            break;
+        case GekkoAdvanceEvent:
+            if (!ev->data.adv.rolling_back) {
+                emulator->setRollback(false);
+                program.mute &= ~Mute::Always;
+                if(netplay.stats.resimCount > 0) {
+                    netplay.stats.rollbackFrames = netplay.stats.resimCount;
+                    netplay.stats.resimCount = 0;
+                } else {
+                    netplay.stats.rollbackFrames = 0;
+                }
+            }
+            memcpy(netplay.inputs.data(), ev->data.adv.inputs, sizeof(Netplay::Buttons) * netplay.config.num_players);
+            emulator->run();
+            break;
+        }
+    }
+    return true;
+}
+auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {
+    localInput.u.value = 0;
+    if(netplay.chat.typing) return;
+    if (focused() || inputSettings.allowInput().checked()) {
+        inputManager.poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::B)) localInput.u.btn.b = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Y)) localInput.u.btn.y = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Select)) localInput.u.btn.select = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Start)) localInput.u.btn.start = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Up)) localInput.u.btn.up = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Down)) localInput.u.btn.down = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Left)) localInput.u.btn.left = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::Right)) localInput.u.btn.right = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::A)) localInput.u.btn.a = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::X)) localInput.u.btn.x = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::L)) localInput.u.btn.l = mapping->poll();
+        if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::R)) localInput.u.btn.r = mapping->poll();
+    }
+}
+
+auto Program::netplayGetInput(uint port, uint device, uint button) -> int16 {
+    if(device == Netplay::Device::Multitap) {
+        port += (button / Netplay::SnesButton::Count);
+        button = button % Netplay::SnesButton::Count;
+    }
+
+    switch (button) {
+        case Netplay::SnesButton::B: return netplay.inputs[port].u.btn.b;
+        case Netplay::SnesButton::Y: return netplay.inputs[port].u.btn.y;
+        case Netplay::SnesButton::Select: return netplay.inputs[port].u.btn.select;
+        case Netplay::SnesButton::Start: return netplay.inputs[port].u.btn.start;
+        case Netplay::SnesButton::Up: return netplay.inputs[port].u.btn.up;
+        case Netplay::SnesButton::Down: return netplay.inputs[port].u.btn.down;
+        case Netplay::SnesButton::Left: return netplay.inputs[port].u.btn.left;
+        case Netplay::SnesButton::Right: return netplay.inputs[port].u.btn.right;
+        case Netplay::SnesButton::A: return netplay.inputs[port].u.btn.a;
+        case Netplay::SnesButton::X: return netplay.inputs[port].u.btn.x;
+        case Netplay::SnesButton::L: return netplay.inputs[port].u.btn.l;
+        case Netplay::SnesButton::R: return netplay.inputs[port].u.btn.r;
+    default:
+        return 0;
+    }
+}
+
+auto Program::netplayTimesync() -> void {
+    const float DEADZONE = 0.5f;
+    const double STRENGTH = 0.002;
+    const double MIN_SPEED = 0.99;
+    const double MAX_SPEED = 1.01;
+    const double LERP = 0.15;
+
+    float framesAhead = gekko_frames_ahead(netplay.session);
+
+    double targetScale = 1.0;
+    if(framesAhead >= DEADZONE || framesAhead <= -DEADZONE) {
+        targetScale = 1.0 + framesAhead * STRENGTH;
+        targetScale = max(MIN_SPEED, min(MAX_SPEED, targetScale));
+    }
+
+    netplay.speedScale += (targetScale - netplay.speedScale) * LERP;
+    Emulator::audio.setSpeedScale(netplay.speedScale);
+}
+
+auto Program::netplayPollChat() -> void {
+#ifdef _WIN32
+    // 1. Poll incoming chat lines from rollback_client.exe
+    if(netplay.chat.sock != ~uintptr_t(0)) {
+        SOCKET s = (SOCKET)netplay.chat.sock;
+        char buf[512];
+        for(;;) {
+            int n = recvfrom(s, buf, sizeof(buf) - 1, 0, nullptr, nullptr);
+            if(n <= 0) break;
+            buf[n] = '\0';
+            string msg{buf};
+            if(msg.beginsWith("SYS_DISCONNECT:")) {
+                if(!netplay.disconnected) {
+                    netplay.disconnected = true;
+                    netplay.disconnectReason = 1;
+                    netplay.disconnectTimeMs = chrono::millisecond();
+                    showMessage("Match Ended - Opponent Closed Window");
+                }
+                continue;
+            }
+            netplay.chat.messages.append({msg, chrono::millisecond()});
+            if(netplay.chat.messages.size() > 8) {
+                netplay.chat.messages.removeLeft();
+            }
+        }
+    }
+
+    if(!focused()) return;
+
+    static bool prevKeys[256] = {};
+    auto keyPressedEdge = [&](int vk) -> bool {
+        bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        bool edge = down && !prevKeys[vk];
+        prevKeys[vk] = down;
+        return edge;
+    };
+    // Update edge state for all keys used
+    bool tEdge = keyPressedEdge('T');
+    bool escEdge = keyPressedEdge(VK_ESCAPE);
+    bool retEdge = keyPressedEdge(VK_RETURN);
+    bool bsEdge = keyPressedEdge(VK_BACK);
+
+    if(!netplay.chat.typing) {
+        // Sync key table while not typing so opening chat doesn't replay old edges
+        for(int vk = 0x20; vk <= 0xDF; ++vk) {
+            if(vk == 'T' || vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK) continue;
+            prevKeys[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+        bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+        bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        if(tEdge && !altDown && !ctrlDown) {
+            netplay.chat.typing = true;
+            netplay.chat.input = "";
+        }
+        return;
+    }
+
+    if(escEdge) {
+        netplay.chat.typing = false;
+        netplay.chat.input = "";
+        return;
+    }
+    if(retEdge) {
+        if(netplay.chat.input.size() > 0 && netplay.chat.sock != ~uintptr_t(0)) {
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_port = htons(netplay.chat.bridgePort);
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            string payload = {"CHAT:", netplay.chat.input};
+            sendto((SOCKET)netplay.chat.sock, payload.data(), (int)payload.size(), 0, (sockaddr*)&dst, sizeof(dst));
+        }
+        netplay.chat.typing = false;
+        netplay.chat.input = "";
+        return;
+    }
+    if(bsEdge) {
+        if(netplay.chat.input.size() > 0) {
+            netplay.chat.input.resize(netplay.chat.input.size() - 1);
+        }
+        return;
+    }
+
+    BYTE kbState[256] = {};
+    GetKeyboardState(kbState);
+    for(int vk = 0x20; vk <= 0xDF; ++vk) {
+        if(vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK) continue;
+        if(!keyPressedEdge(vk)) continue;
+        if(netplay.chat.input.size() >= 90) break;
+        WORD ch = 0;
+        if(ToAscii((UINT)vk, MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC), kbState, &ch, 0) == 1) {
+            char c = (char)(ch & 0xFF);
+            if(c >= 32 && c < 127) {
+                netplay.chat.input.append(c);
+            }
+        }
+    }
+#endif
+}
+
+namespace {
+
+void osdGlyph5x7(char c, uint8_t rows[7]) {
+    static const uint8_t empty[7] = {0,0,0,0,0,0,0};
+    memcpy(rows, empty, 7);
+    if(c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    switch(c) {
+        case 'A': { uint8_t g[7]={14,17,17,31,17,17,17}; memcpy(rows,g,7); break; }
+        case 'B': { uint8_t g[7]={30,17,17,30,17,17,30}; memcpy(rows,g,7); break; }
+        case 'C': { uint8_t g[7]={14,17,16,16,16,17,14}; memcpy(rows,g,7); break; }
+        case 'D': { uint8_t g[7]={30,17,17,17,17,17,30}; memcpy(rows,g,7); break; }
+        case 'E': { uint8_t g[7]={31,16,16,30,16,16,31}; memcpy(rows,g,7); break; }
+        case 'F': { uint8_t g[7]={31,16,16,30,16,16,16}; memcpy(rows,g,7); break; }
+        case 'G': { uint8_t g[7]={14,17,16,23,17,17,15}; memcpy(rows,g,7); break; }
+        case 'H': { uint8_t g[7]={17,17,17,31,17,17,17}; memcpy(rows,g,7); break; }
+        case 'I': { uint8_t g[7]={14, 4, 4, 4, 4, 4,14}; memcpy(rows,g,7); break; }
+        case 'J': { uint8_t g[7]={ 7, 2, 2, 2,18,18,12}; memcpy(rows,g,7); break; }
+        case 'K': { uint8_t g[7]={17,18,20,24,20,18,17}; memcpy(rows,g,7); break; }
+        case 'L': { uint8_t g[7]={16,16,16,16,16,16,31}; memcpy(rows,g,7); break; }
+        case 'M': { uint8_t g[7]={17,27,21,21,17,17,17}; memcpy(rows,g,7); break; }
+        case 'N': { uint8_t g[7]={17,25,21,19,17,17,17}; memcpy(rows,g,7); break; }
+        case 'O': { uint8_t g[7]={14,17,17,17,17,17,14}; memcpy(rows,g,7); break; }
+        case 'P': { uint8_t g[7]={30,17,17,30,16,16,16}; memcpy(rows,g,7); break; }
+        case 'Q': { uint8_t g[7]={14,17,17,17,21,18,13}; memcpy(rows,g,7); break; }
+        case 'R': { uint8_t g[7]={30,17,17,30,20,18,17}; memcpy(rows,g,7); break; }
+        case 'S': { uint8_t g[7]={15,16,16,14, 1, 1,30}; memcpy(rows,g,7); break; }
+        case 'T': { uint8_t g[7]={31, 4, 4, 4, 4, 4, 4}; memcpy(rows,g,7); break; }
+        case 'U': { uint8_t g[7]={17,17,17,17,17,17,14}; memcpy(rows,g,7); break; }
+        case 'V': { uint8_t g[7]={17,17,17,17,17,10, 4}; memcpy(rows,g,7); break; }
+        case 'W': { uint8_t g[7]={17,17,17,21,21,27,17}; memcpy(rows,g,7); break; }
+        case 'X': { uint8_t g[7]={17,17,10, 4,10,17,17}; memcpy(rows,g,7); break; }
+        case 'Y': { uint8_t g[7]={17,17,10, 4, 4, 4, 4}; memcpy(rows,g,7); break; }
+        case 'Z': { uint8_t g[7]={31, 1, 2, 4, 8,16,31}; memcpy(rows,g,7); break; }
+        case '0': { uint8_t g[7]={14,17,19,21,25,17,14}; memcpy(rows,g,7); break; }
+        case '1': { uint8_t g[7]={ 4,12, 4, 4, 4, 4,14}; memcpy(rows,g,7); break; }
+        case '2': { uint8_t g[7]={14,17, 1, 6, 8,16,31}; memcpy(rows,g,7); break; }
+        case '3': { uint8_t g[7]={30, 1, 1,14, 1, 1,30}; memcpy(rows,g,7); break; }
+        case '4': { uint8_t g[7]={ 2, 6,10,18,31, 2, 2}; memcpy(rows,g,7); break; }
+        case '5': { uint8_t g[7]={31,16,30, 1, 1,17,14}; memcpy(rows,g,7); break; }
+        case '6': { uint8_t g[7]={14,16,30,17,17,17,14}; memcpy(rows,g,7); break; }
+        case '7': { uint8_t g[7]={31, 1, 2, 4, 8, 8, 8}; memcpy(rows,g,7); break; }
+        case '8': { uint8_t g[7]={14,17,17,14,17,17,14}; memcpy(rows,g,7); break; }
+        case '9': { uint8_t g[7]={14,17,17,15, 1, 2,12}; memcpy(rows,g,7); break; }
+        case ':': { uint8_t g[7]={ 0, 4, 4, 0, 4, 4, 0}; memcpy(rows,g,7); break; }
+        case '.': { uint8_t g[7]={ 0, 0, 0, 0, 0, 4, 4}; memcpy(rows,g,7); break; }
+        case ',': { uint8_t g[7]={ 0, 0, 0, 0, 0, 4, 8}; memcpy(rows,g,7); break; }
+        case '!': { uint8_t g[7]={ 4, 4, 4, 4, 4, 0, 4}; memcpy(rows,g,7); break; }
+        case '?': { uint8_t g[7]={14,17, 1, 6, 4, 0, 4}; memcpy(rows,g,7); break; }
+        case '-': { uint8_t g[7]={ 0, 0, 0,14, 0, 0, 0}; memcpy(rows,g,7); break; }
+        case '_': { uint8_t g[7]={ 0, 0, 0, 0, 0, 0,31}; memcpy(rows,g,7); break; }
+        case '/': { uint8_t g[7]={ 1, 2, 2, 4, 8, 8,16}; memcpy(rows,g,7); break; }
+        case '(': { uint8_t g[7]={ 2, 4, 8, 8, 8, 4, 2}; memcpy(rows,g,7); break; }
+        case ')': { uint8_t g[7]={ 8, 4, 2, 2, 2, 4, 8}; memcpy(rows,g,7); break; }
+        default: break;
+    }
+}
+
+void osdDrawText(
+    uint32_t* output, uint stride, uint width, uint height,
+    uint x0, uint y0, uint sc, uint32_t col, const string& txt, bool shadow = false
+) {
+    const uint charW = 6 * sc;
+    for(uint ci = 0; ci < (uint)txt.size(); ++ci) {
+        const uint lx = x0 + ci * charW;
+        if(lx + 5 * sc >= width) break;
+        uint8_t rows[7];
+        osdGlyph5x7(txt[ci], rows);
+        for(uint ry = 0; ry < 7; ++ry) {
+            for(uint rx = 0; rx < 5; ++rx) {
+                if(!(rows[ry] & (16 >> rx))) continue;
+                for(uint sy = 0; sy < sc; ++sy) {
+                    const uint py = y0 + ry * sc + sy;
+                    if(py >= height) continue;
+                    uint32_t* prow = output + py * stride;
+                    for(uint sx = 0; sx < sc; ++sx) {
+                        const uint px = lx + rx * sc + sx;
+                        if(px >= width) continue;
+                        if(shadow && px + sc < width && py + sc < height) {
+                            output[(py + sc) * stride + (px + sc)] = 0xFF000000u;
+                        }
+                        prow[px] = col;
+                    }
+                }
+            }
+        }
+    }
+}
+
+void osdGlyph3x5(char c, uint8_t rows[5]) {
+    static const uint8_t empty[5] = {0,0,0,0,0};
+    memcpy(rows, empty, 5);
+    if(c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    switch(c) {
+        case 'A': { uint8_t g[5]={2,5,7,5,5}; memcpy(rows,g,5); break; }
+        case 'B': { uint8_t g[5]={6,5,6,5,6}; memcpy(rows,g,5); break; }
+        case 'C': { uint8_t g[5]={7,4,4,4,7}; memcpy(rows,g,5); break; }
+        case 'D': { uint8_t g[5]={6,5,5,5,6}; memcpy(rows,g,5); break; }
+        case 'E': { uint8_t g[5]={7,4,6,4,7}; memcpy(rows,g,5); break; }
+        case 'F': { uint8_t g[5]={7,4,6,4,4}; memcpy(rows,g,5); break; }
+        case 'G': { uint8_t g[5]={7,4,5,5,7}; memcpy(rows,g,5); break; }
+        case 'H': { uint8_t g[5]={5,5,7,5,5}; memcpy(rows,g,5); break; }
+        case 'I': { uint8_t g[5]={7,2,2,2,7}; memcpy(rows,g,5); break; }
+        case 'J': { uint8_t g[5]={1,1,1,5,7}; memcpy(rows,g,5); break; }
+        case 'K': { uint8_t g[5]={5,5,6,5,5}; memcpy(rows,g,5); break; }
+        case 'L': { uint8_t g[5]={4,4,4,4,7}; memcpy(rows,g,5); break; }
+        case 'M': { uint8_t g[5]={5,7,5,5,5}; memcpy(rows,g,5); break; }
+        case 'N': { uint8_t g[5]={6,5,5,5,5}; memcpy(rows,g,5); break; }
+        case 'O': { uint8_t g[5]={7,5,5,5,7}; memcpy(rows,g,5); break; }
+        case 'P': { uint8_t g[5]={7,5,7,4,4}; memcpy(rows,g,5); break; }
+        case 'Q': { uint8_t g[5]={7,5,5,7,3}; memcpy(rows,g,5); break; }
+        case 'R': { uint8_t g[5]={6,5,6,5,5}; memcpy(rows,g,5); break; }
+        case 'S': { uint8_t g[5]={7,4,7,1,7}; memcpy(rows,g,5); break; }
+        case 'T': { uint8_t g[5]={7,2,2,2,2}; memcpy(rows,g,5); break; }
+        case 'U': { uint8_t g[5]={5,5,5,5,7}; memcpy(rows,g,5); break; }
+        case 'V': { uint8_t g[5]={5,5,5,5,2}; memcpy(rows,g,5); break; }
+        case 'W': { uint8_t g[5]={5,5,5,7,5}; memcpy(rows,g,5); break; }
+        case 'X': { uint8_t g[5]={5,5,2,5,5}; memcpy(rows,g,5); break; }
+        case 'Y': { uint8_t g[5]={5,5,2,2,2}; memcpy(rows,g,5); break; }
+        case 'Z': { uint8_t g[5]={7,1,2,4,7}; memcpy(rows,g,5); break; }
+        case '0': { uint8_t g[5]={7,5,5,5,7}; memcpy(rows,g,5); break; }
+        case '1': { uint8_t g[5]={2,6,2,2,7}; memcpy(rows,g,5); break; }
+        case '2': { uint8_t g[5]={7,1,7,4,7}; memcpy(rows,g,5); break; }
+        case '3': { uint8_t g[5]={7,1,7,1,7}; memcpy(rows,g,5); break; }
+        case '4': { uint8_t g[5]={5,5,7,1,1}; memcpy(rows,g,5); break; }
+        case '5': { uint8_t g[5]={7,4,7,1,7}; memcpy(rows,g,5); break; }
+        case '6': { uint8_t g[5]={7,4,7,5,7}; memcpy(rows,g,5); break; }
+        case '7': { uint8_t g[5]={7,1,1,2,2}; memcpy(rows,g,5); break; }
+        case '8': { uint8_t g[5]={7,5,7,5,7}; memcpy(rows,g,5); break; }
+        case '9': { uint8_t g[5]={7,5,7,1,7}; memcpy(rows,g,5); break; }
+        case ':': { uint8_t g[5]={0,2,0,2,0}; memcpy(rows,g,5); break; }
+        case '.': { uint8_t g[5]={0,0,0,0,2}; memcpy(rows,g,5); break; }
+        case ',': { uint8_t g[5]={0,0,0,2,4}; memcpy(rows,g,5); break; }
+        case '!': { uint8_t g[5]={2,2,2,0,2}; memcpy(rows,g,5); break; }
+        case '?': { uint8_t g[5]={7,1,2,0,2}; memcpy(rows,g,5); break; }
+        case '-': { uint8_t g[5]={0,0,7,0,0}; memcpy(rows,g,5); break; }
+        case '_': { uint8_t g[5]={0,0,0,0,7}; memcpy(rows,g,5); break; }
+        case '/': { uint8_t g[5]={1,1,2,4,4}; memcpy(rows,g,5); break; }
+        case '(': { uint8_t g[5]={2,4,4,4,2}; memcpy(rows,g,5); break; }
+        case ')': { uint8_t g[5]={2,1,1,1,2}; memcpy(rows,g,5); break; }
+        case '\'': { uint8_t g[5]={2,2,0,0,0}; memcpy(rows,g,5); break; }
+        case '+': { uint8_t g[5]={0,2,7,2,0}; memcpy(rows,g,5); break; }
+        case '=': { uint8_t g[5]={0,7,0,7,0}; memcpy(rows,g,5); break; }
+        default: break;
+    }
+}
+
+void osdDrawText3x5(
+    uint32_t* output, uint stride, uint width, uint height,
+    uint x0, uint y0, uint32_t col, const string& txt, bool shadow = true
+) {
+    const uint charW = 4;
+    for(uint ci = 0; ci < (uint)txt.size(); ++ci) {
+        const uint lx = x0 + ci * charW;
+        if(lx + 3 >= width) break;
+        uint8_t rows[5];
+        osdGlyph3x5(txt[ci], rows);
+        for(uint ry = 0; ry < 5; ++ry) {
+            const uint py = y0 + ry;
+            if(py >= height) continue;
+            uint32_t* prow = output + py * stride;
+            for(uint rx = 0; rx < 3; ++rx) {
+                if(!(rows[ry] & (4 >> rx))) continue;
+                const uint px = lx + rx;
+                if(px >= width) continue;
+                if(shadow && px + 1 < width && py + 1 < height) {
+                    output[(py + 1) * stride + (px + 1)] = 0xFF000000u;
+                }
+                prow[px] = col;
+            }
+        }
+    }
+}
+
+} // namespace
+
+auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!output || width < 128 || height < 64) return;
+    const uint64 nowMs = chrono::millisecond();
+
+    bool anyRecent = false;
+    for(auto& m : netplay.chat.messages) {
+        if(nowMs - m.timeMs <= 7000) {
+            anyRecent = true;
+            break;
+        }
+    }
+
+    vector<string> lines;
+    if(netplay.chat.typing) {
+        for(auto& m : netplay.chat.messages) {
+            lines.append(m.text);
+        }
+        lines.append(string{"Say: ", netplay.chat.input, "_"});
+    } else if(anyRecent) {
+        const uint total = (uint)netplay.chat.messages.size();
+        const uint startIdx = (total > 4) ? (total - 4) : 0;
+        for(uint i = 0; i < total; ++i) {
+            if(i >= startIdx || nowMs - netplay.chat.messages[i].timeMs <= 7000) {
+                lines.append(netplay.chat.messages[i].text);
+            }
+        }
+    }
+    if(lines.size() == 0) return;
+
+    const uint lineH = 7;
+    const uint charW = 4;
+    const uint pad = 3;
+    const uint boxH = (uint)lines.size() * lineH + pad * 2;
+    uint maxCols = 0;
+    for(auto& l : lines) maxCols = max(maxCols, (uint)l.size());
+    const uint boxW = min(width - pad * 2, maxCols * charW + pad * 2);
+    const uint bx0 = pad;
+    const uint by0 = (height > boxH + pad) ? (height - boxH - pad) : 0;
+    const uint stride = pitchBytes >> 2;
+
+    // Semi-transparent dark backdrop
+    for(uint y = by0; y < min(height, by0 + boxH); ++y) {
+        uint32_t* row = output + y * stride;
+        for(uint x = bx0; x < min(width, bx0 + boxW); ++x) {
+            uint32_t p = row[x];
+            uint32_t r = ((p >> 16) & 255) >> 2;
+            uint32_t g = ((p >>  8) & 255) >> 2;
+            uint32_t b = ((p >>  0) & 255) >> 2;
+            row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    for(uint li = 0; li < (uint)lines.size(); ++li) {
+        const string& txt = lines[li];
+        const bool isPrompt = netplay.chat.typing && (li + 1 == (uint)lines.size());
+        const uint32_t col = isPrompt ? 0xFF38BDF8u : 0xFFF1F5F9u;
+        osdDrawText3x5(output, stride, bx0 + boxW, height, bx0 + pad, by0 + pad + li * lineH, col, txt, true);
+    }
+}
+
+auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!output || width < 128 || height < 64) return;
+    const uint64 nowMs = chrono::millisecond();
+
+    if(nowMs - netplay.stats.lastHudMs >= 500 || !netplay.stats.strPerf) {
+        const double avgFt = (netplay.stats.ftCount > 0)
+            ? (netplay.stats.ftSumMs / double(netplay.stats.ftCount))
+            : 16.67;
+        const double fps = (avgFt > 0.01) ? (1000.0 / avgFt) : 60.0;
+        netplay.stats.ftSumMs = 0.0;
+        netplay.stats.ftCount = 0;
+
+        int pingMs = 0;
+        int jitterMs = 0;
+        for(auto& ns : netplay.netStats) {
+            if(ns.avg_ping > 0.0f) {
+                pingMs = (int)(ns.avg_ping + 0.5f);
+                jitterMs = (int)(ns.jitter + 0.5f);
+                break;
+            }
+        }
+
+        char buf[64];
+        snprintf(buf, sizeof(buf), "FT:%.2fms FPS:%.1f", avgFt, fps);
+        netplay.stats.strPerf = buf;
+        snprintf(buf, sizeof(buf), "Ping:%dms", pingMs);
+        netplay.stats.strPing = buf;
+        snprintf(buf, sizeof(buf), "J:%d", jitterMs);
+        netplay.stats.strJitter = buf;
+        snprintf(buf, sizeof(buf), "D:%u", (uint)netplayDelay);
+        netplay.stats.strDelay = buf;
+        snprintf(buf, sizeof(buf), "RB:%u", netplay.stats.rollbackFrames);
+        netplay.stats.strRb = buf;
+        netplay.stats.lastHudMs = nowMs;
+    }
+
+    const uint lineH = 7;
+    const uint charW = 4;
+    const uint padX = 4;
+    const uint stride = pitchBytes >> 2;
+    const uint32_t greenCol = 0xFF00FF00u;
+
+    const string* rows[5] = {
+        &netplay.stats.strPerf,
+        &netplay.stats.strPing,
+        &netplay.stats.strJitter,
+        &netplay.stats.strDelay,
+        &netplay.stats.strRb
+    };
+    for(uint i = 0; i < 5; ++i) {
+        const uint w = (uint)rows[i]->size() * charW;
+        const uint x = (width > w + padX) ? (width - w - padX) : 0;
+        const uint y = padX + i * lineH;
+        osdDrawText3x5(output, stride, width, height, x, y, greenCol, *rows[i], true);
+    }
+}
+
+auto Program::netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!output || width < 128 || height < 64) return;
+    const uint stride = pitchBytes >> 2;
+
+    // 1. Subtle fullscreen dim (50% darken)
+    for(uint py = 0; py < height; ++py) {
+        uint32_t* row = output + py * stride;
+        for(uint px = 0; px < width; ++px) {
+            row[px] = ((row[px] & 0xFEFEFEFEu) >> 1) | 0xFF000000u;
+        }
+    }
+
+    auto fillRect = [&](uint rx, uint ry, uint rw, uint rh, uint32_t col) {
+        const uint x1 = min(width, rx + rw);
+        const uint y1 = min(height, ry + rh);
+        for(uint py = ry; py < y1; ++py) {
+            uint32_t* row = output + py * stride;
+            for(uint px = rx; px < x1; ++px) {
+                row[px] = col;
+            }
+        }
+    };
+    auto drawBorder = [&](uint rx, uint ry, uint rw, uint rh, uint32_t col) {
+        if(rw < 2 || rh < 2) return;
+        fillRect(rx, ry, rw, 1, col);
+        fillRect(rx, ry + rh - 1, rw, 1, col);
+        fillRect(rx, ry, 1, rh, col);
+        fillRect(rx + rw - 1, ry, 1, rh, col);
+    };
+
+    const uint sc = 1;
+    const uint boxW = min(width - 8, max(240u, width * 76 / 100));
+    const uint boxH = min(height - 8, 86u);
+    const uint boxX = (width - boxW) / 2;
+    const uint boxY = (height - boxH) / 2;
+    const uint hdrH = 20u;
+
+    const bool isAppClosed = (netplay.disconnectReason == 1);
+    const uint32_t colDlgBg   = 0xFF14181Eu;
+    const uint32_t colHdrBg   = 0xFF0D1014u;
+    const uint32_t colCardBg  = 0xFF1A2028u;
+    const uint32_t colBorder  = 0xFF323E4Eu;
+    const uint32_t colText    = 0xFFF3F4F6u;
+    const uint32_t colSub     = 0xFF9CA3AFu;
+    const uint32_t colStatus  = isAppClosed ? 0xFFF59E0Bu : 0xFFEF4444u;
+
+    // 2. Dialog frame & header
+    fillRect(boxX, boxY, boxW, boxH, colDlgBg);
+    fillRect(boxX, boxY, boxW, hdrH, colHdrBg);
+    fillRect(boxX, boxY + hdrH, boxW, 1, colBorder);
+    drawBorder(boxX, boxY, boxW, boxH, colBorder);
+    fillRect(boxX + 6, boxY + 4, 3, hdrH - 8, colStatus);
+
+    const string hdrStr = isAppClosed
+        ? "MATCH ENDED - OPPONENT CLOSED WINDOW"
+        : "MATCH ENDED - CONNECTION LOST";
+    const string rsnStr = isAppClosed
+        ? "The other player closed the game."
+        : "Connection to opponent was lost.";
+    const string detStr = isAppClosed
+        ? "Session terminated. Closing..."
+        : "Network drop or opponent closed.";
+
+    osdDrawText(output, stride, boxX + boxW - 4, height, boxX + 13, boxY + 6, sc, colText, hdrStr, false);
+
+    // 3. Inner info card
+    const uint cardX = boxX + 6;
+    const uint cardY = boxY + hdrH + 6;
+    const uint cardW = boxW - 12;
+    const uint cardH = 38u;
+    fillRect(cardX, cardY, cardW, cardH, colCardBg);
+    drawBorder(cardX, cardY, cardW, cardH, colBorder);
+    osdDrawText(output, stride, cardX + cardW - 4, height, cardX + 6, cardY + 7, sc, colText, rsnStr, false);
+    osdDrawText(output, stride, cardX + cardW - 4, height, cardX + 6, cardY + 21, sc, colSub, detStr, false);
+
+    // 4. Blinking countdown prompt
+    const uint64 nowMs = chrono::millisecond();
+    const uint64 elapsedMs = (nowMs >= netplay.disconnectTimeMs) ? (nowMs - netplay.disconnectTimeMs) : 0;
+    const int remaining = max(0, 5 - (int)(elapsedMs / 1000));
+    const bool blink = ((nowMs / 400) % 2) == 0;
+    const uint32_t colPrompt = blink ? 0xFF68CAFBu : 0xFF3A6E88u;
+
+    char pbuf[64];
+    snprintf(pbuf, sizeof(pbuf), "Closing in %ds (ENTER / ESC)", remaining);
+    string promptStr{pbuf};
+    const uint pw = (uint)promptStr.size() * 6 * sc;
+    const uint px = (boxW > pw) ? (boxX + (boxW - pw) / 2) : (boxX + 4);
+    osdDrawText(output, stride, boxX + boxW - 4, height, px, boxY + boxH - 15, sc, colPrompt, promptStr, false);
+}
