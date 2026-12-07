@@ -1047,11 +1047,13 @@ void render_lobby_dashboard(
                 // Static "vs" at center-left
                 pdl->AddText(ImVec2(vs_x, mp0.y + 3.0f), to_imu32(theme.sub), "vs");
 
-                // Player 1: name (clipped) + flag right before "vs"
+                // Player 1: right-aligned against flag (grows leftward, clipped at left margin)
                 const float p1_flag_x = vs_x - 6.0f - flag_sz.x;
                 draw_country_flag(pdl, atlas, ImVec2(p1_flag_x, mp0.y + 7.0f), flag_sz, match.p1_country, theme);
+                const float p1_w = ImGui::CalcTextSize(match.p1_name.c_str()).x;
+                const float p1_x = std::max(mp0.x + 10.0f, p1_flag_x - 6.0f - p1_w);
                 pdl->PushClipRect(ImVec2(mp0.x + 10.0f, mp0.y + 2.0f), ImVec2(p1_flag_x - 6.0f, mp0.y + 22.0f), true);
-                pdl->AddText(ImVec2(mp0.x + 10.0f, mp0.y + 3.0f), to_imu32(theme.text), match.p1_name.c_str());
+                pdl->AddText(ImVec2(p1_x, mp0.y + 3.0f), to_imu32(theme.text), match.p1_name.c_str());
                 pdl->PopClipRect();
 
                 // Player 2: flag right after "vs" + name (clipped before Watch icon)
