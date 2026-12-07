@@ -958,7 +958,7 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
 
     const string p1 = netplayP1Name ? netplayP1Name : string{"PLAYER 1"};
     const string p2 = netplayP2Name ? netplayP2Name : string{"PLAYER 2"};
-    const string vs = (netplayFormat > 0) ? string{"FT", netplayFormat} : string{"VS"};
+    const string vs = "VS";
 
     const uint gap = 6;
     const uint w1 = (uint)p1.size() * charW;
