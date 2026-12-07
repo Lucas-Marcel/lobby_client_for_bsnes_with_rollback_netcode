@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 
+#include "core/AppVersion.hpp"
 #include "ui/LobbyView.hpp"
 #include "ui/Modals.hpp"
 #include "ui/Theme.hpp"
@@ -123,6 +124,7 @@ bool Application::init(const std::string& title, int width, int height) {
         std::cerr << "[Application] SDL_CreateWindow failed: " << SDL_GetError() << '\n';
         return false;
     }
+    std::cout << "[Application] v" << ROLLBACK_CLIENT_APP_VERSION << " (rev " << ROLLBACK_CLIENT_BUILD_REV << ")\n";
 
     m_renderer = SDL_CreateRenderer(
         m_window,
