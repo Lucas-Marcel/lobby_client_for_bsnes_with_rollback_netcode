@@ -190,6 +190,12 @@ bool Application::init(const std::string& title, int width, int height) {
 
     netcode::LobbyClientCallbacks net_cb;
     net_cb.on_incoming_challenge = [this](const ui::IncomingChallenge& /*inc*/) {
+        if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
+            m_update_prompted = true;
+            m_lobby.active_modal = ui::ModalType::AutoUpdater;
+            play_challenge_sound();
+            return;
+        }
         m_lobby.active_modal = ui::ModalType::IncomingChallenge;
         play_challenge_sound();
     };
@@ -382,6 +388,15 @@ void Application::render() {
 
     const ui::ThemePalette& theme = ui::get_theme(m_lobby.profile.theme_idx);
 
+    auto ensure_up_to_date = [&]() -> bool {
+        if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
+            m_update_prompted = true;
+            m_lobby.active_modal = ui::ModalType::AutoUpdater;
+            return false;
+        }
+        return true;
+    };
+
     ui::LobbyCallbacks lobby_cb;
     lobby_cb.on_play_offline = [this]() {
         m_lobby.active_modal = ui::ModalType::PlayOffline;
@@ -399,7 +414,8 @@ void Application::render() {
             push_system_chat("Launch failed: " + err);
         }
     };
-    lobby_cb.on_host_match = [this](const std::string& game_name) {
+    lobby_cb.on_host_match = [this, ensure_up_to_date](const std::string& game_name) {
+        if (!ensure_up_to_date()) return;
         m_lobby.is_hosting = true;
         m_lobby.hosted_game = game_name;
         if (m_lobby_client.is_connected()) {
@@ -427,7 +443,8 @@ void Application::render() {
         }
         push_system_chat("Cancelled hosted match.");
     };
-    lobby_cb.on_join_host = [this](const ui::HostedRoom& host) {
+    lobby_cb.on_join_host = [this, ensure_up_to_date](const ui::HostedRoom& host) {
+        if (!ensure_up_to_date()) return;
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_host_join(host.host_id);
         } else {
@@ -454,7 +471,8 @@ void Application::render() {
             });
         }
     };
-    lobby_cb.on_start_match_room = [this]() {
+    lobby_cb.on_start_match_room = [this, ensure_up_to_date]() {
+        if (!ensure_up_to_date()) return;
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_room_start();
         } else {
@@ -498,7 +516,8 @@ void Application::render() {
     modal_cb.on_theme_changed = [](int theme_idx) {
         ui::apply_imgui_theme(ui::get_theme(theme_idx));
     };
-    modal_cb.on_send_challenge = [this](const ui::ChallengeDraft& draft) {
+    modal_cb.on_send_challenge = [this, ensure_up_to_date](const ui::ChallengeDraft& draft) {
+        if (!ensure_up_to_date()) return;
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_challenge(draft);
         }
@@ -507,7 +526,8 @@ void Application::render() {
             " [" + draft.emulator_id + " • " + draft.game_name + "]."
         );
     };
-    modal_cb.on_accept_challenge = [this](const ui::IncomingChallenge& inc) {
+    modal_cb.on_accept_challenge = [this, ensure_up_to_date](const ui::IncomingChallenge& inc) {
+        if (!ensure_up_to_date()) return;
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_challenge_response(inc, true);
         }
@@ -536,7 +556,8 @@ void Application::render() {
         }
     };
 
-    modal_cb.on_confirm_host = [this](const ui::HostDraft& draft) {
+    modal_cb.on_confirm_host = [this, ensure_up_to_date](const ui::HostDraft& draft) {
+        if (!ensure_up_to_date()) return;
         m_lobby.is_hosting = true;
         m_lobby.hosted_game = draft.game_name;
         m_lobby.match_room = ui::MatchRoomState{};

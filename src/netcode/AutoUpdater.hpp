@@ -31,6 +31,7 @@ public:
 
     void start_check(const std::string& server_host);
     void start_download(const std::string& server_host);
+    bool verify_latest_build(const std::string& server_host);
     void skip_update() { m_skip_update.store(true); }
 
     UpdateState state() const { return static_cast<UpdateState>(m_state.load()); }

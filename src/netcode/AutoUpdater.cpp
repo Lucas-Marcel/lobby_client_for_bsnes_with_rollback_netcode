@@ -291,6 +291,18 @@ void AutoUpdater::start_check(const std::string& server_host) {
     });
 }
 
+bool AutoUpdater::verify_latest_build(const std::string& server_host) {
+    if (m_skip_update.load()) return true;
+    std::string body;
+    if (http_get_raw(server_host, 7078, "/api/version", body, 2500)) {
+        if (apply_version_json(body)) {
+            m_state.store(static_cast<int>(UpdateState::Available));
+            return false;
+        }
+    }
+    return true;
+}
+
 void AutoUpdater::start_download(const std::string& server_host) {
     if (m_state.load() == static_cast<int>(UpdateState::Downloading)) return;
     if (m_thread.joinable()) m_thread.join();
