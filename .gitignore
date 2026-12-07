@@ -17,6 +17,8 @@ installer/output/
 server_host.txt
 roms/bsnes/*
 !roms/bsnes/.gitkeep
+assets/thumbnails/bsnes/*
+!assets/thumbnails/bsnes/.gitkeep
 *.sfc
 *.smc
 *.srm
