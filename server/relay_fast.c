@@ -146,8 +146,8 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
             if (src->sin_addr.s_addr == m->p1_ip) is_p1 = 1;
             else if (src->sin_addr.s_addr == m->p2_ip) is_p2 = 1;
         } else if (len >= 13 && memcmp(buf, "RELAY_PUNCH:", 12) == 0) {
-            if (buf[12] == '1' && !m->p1_bound) is_p1 = 1;
-            else if (buf[12] == '2' && !m->p2_bound) is_p2 = 1;
+            if (buf[12] == '1') is_p1 = 1;
+            else if (buf[12] == '2') is_p2 = 1;
         }
 
         if (is_p1) {

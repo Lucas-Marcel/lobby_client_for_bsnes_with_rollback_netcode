@@ -166,9 +166,9 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
                     is_p2 = True
             elif data.startswith(b"RELAY_PUNCH:"):
                 slot = data.decode("utf-8", errors="ignore").split(":", 1)[1].strip()
-                if slot == "1" and not m.get("p1_addr"):
+                if slot == "1":
                     is_p1 = True
-                elif slot == "2" and not m.get("p2_addr"):
+                elif slot == "2":
                     is_p2 = True
 
             if is_p1:
@@ -366,6 +366,9 @@ class RollbackLobbyServer:
             join_remote_port = host_sess.stun_port or 7000
             active_mode = "P2P"
         else:
+            if same_pub and host_sess.lan_ip == join_sess.lan_ip:
+                host_local_port = 7000
+                join_local_port = 7002
             relay_ip = self.public_ip
             relay_port = UDP_PORT
             relay_match = {

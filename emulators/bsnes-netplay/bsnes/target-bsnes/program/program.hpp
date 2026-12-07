@@ -165,6 +165,7 @@ struct Program : Lock, Emulator::Platform {
       uint rollbackFrames = 0;
       uint64 lastHudMs = 0;
       string strPerf;
+      string strFt;
       string strPing;
       string strJitter;
       string strDelay;
