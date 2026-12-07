@@ -513,6 +513,17 @@ void LobbyClient::send_avatar(int avatar_idx) {
     send_json_line(nlohmann::json({{"type", "AVATAR"}, {"avatar", avatar_idx}}).dump());
 }
 
+void LobbyClient::send_profile_update(const ui::LobbyState& state) {
+    m_self_name = state.profile.nickname;
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({
+        {"type", "PROFILE_UPDATE"},
+        {"name", state.profile.nickname},
+        {"status", state.profile.available ? "AVAILABLE" : "AWAY"},
+        {"avatar", state.profile.avatar_idx}
+    }).dump());
+}
+
 void LobbyClient::send_match_chat(const std::string& text) {
     if (!m_connected || text.empty()) return;
     send_json_line(nlohmann::json({{"type", "MATCH_CHAT"}, {"text", text}}).dump());

@@ -499,6 +499,17 @@ class RollbackLobbyServer:
             session.avatar = int(msg.get("avatar", 0))
             await self.broadcast_player_list(session.room)
 
+        elif mtype == "PROFILE_UPDATE":
+            new_name = str(msg.get("name", "")).strip()[:20]
+            if new_name:
+                session.name = new_name
+            if "status" in msg:
+                session.status = str(msg.get("status", "AVAILABLE"))
+            if "avatar" in msg:
+                session.avatar = int(msg.get("avatar", 0))
+            await self.broadcast_player_list(session.room)
+            await self.broadcast_open_hosts(session.room)
+
         elif mtype == "CHAT":
             text = str(msg.get("text", "")).strip()
             if text:

@@ -535,6 +535,9 @@ void Application::render() {
     modal_cb.on_theme_changed = [](int theme_idx) {
         ui::apply_imgui_theme(ui::get_theme(theme_idx));
     };
+    modal_cb.on_profile_saved = [this]() {
+        m_lobby_client.send_profile_update(m_lobby);
+    };
     modal_cb.on_exit_app = [this]() {
         m_running = false;
     };

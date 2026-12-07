@@ -58,6 +58,7 @@ public:
     void send_room_leave();
     void send_status(bool available);
     void send_avatar(int avatar_idx);
+    void send_profile_update(const ui::LobbyState& state);
     void send_match_chat(const std::string& text);
     void send_match_finish();
 

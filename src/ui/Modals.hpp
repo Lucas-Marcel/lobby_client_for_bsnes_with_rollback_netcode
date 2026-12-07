@@ -19,6 +19,7 @@ struct ModalCallbacks {
     std::function<void(const ReplayEntry&)> on_play_replay;
     std::function<void(const std::string& emu_id, const std::string& rom_path)> on_launch_offline;
     std::function<void(const HostDraft&)> on_confirm_host;
+    std::function<void()> on_profile_saved;
     std::function<void()> on_exit_app;
 };
 

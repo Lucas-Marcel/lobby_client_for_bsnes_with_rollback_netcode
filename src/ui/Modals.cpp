@@ -1024,13 +1024,19 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
         std::snprintf(nick_buf, sizeof(nick_buf), "%s", state.profile.nickname.c_str());
         if (ImGui::InputText("Nickname", nick_buf, sizeof(nick_buf))) {
             state.profile.nickname = nick_buf;
-            if (!state.players.empty() && state.players[0].is_self) {
-                state.players[0].name = state.profile.nickname;
+            for (auto& p : state.players) {
+                if (p.is_self) {
+                    p.name = state.profile.nickname;
+                    break;
+                }
             }
         }
-        if (!state.players.empty() && state.players[0].is_self) {
-            state.players[0].status = state.profile.available ? PlayerStatus::Available : PlayerStatus::Away;
-            state.players[0].avatar_idx = state.profile.avatar_idx;
+        for (auto& p : state.players) {
+            if (p.is_self) {
+                p.status = state.profile.available ? PlayerStatus::Available : PlayerStatus::Away;
+                p.avatar_idx = state.profile.avatar_idx;
+                break;
+            }
         }
 
         ImGui::Spacing();
@@ -1076,12 +1082,14 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
         ImGui::Separator();
         ImGui::Spacing();
         if (ImGui::Button("Done", ImVec2(120.0f, 34.0f))) {
+            if (callbacks.on_profile_saved) callbacks.on_profile_saved();
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
     if (!open) {
+        if (callbacks.on_profile_saved) callbacks.on_profile_saved();
         state.active_modal = ModalType::None;
     }
 }
