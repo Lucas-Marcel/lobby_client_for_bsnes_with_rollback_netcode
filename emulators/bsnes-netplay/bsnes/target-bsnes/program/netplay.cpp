@@ -487,7 +487,8 @@ auto Program::netplayPollChat() -> void {
     GetKeyboardState(kbState);
     for(int vk = 0x20; vk <= 0xDF; ++vk) {
         if(vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK) continue;
-        if(!keyPressedEdge(vk)) continue;
+        const bool pressed = (vk == 'T') ? tEdge : keyPressedEdge(vk);
+        if(!pressed) continue;
         if(netplay.chat.input.size() >= 90) break;
         WORD ch = 0;
         if(ToAscii((UINT)vk, MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC), kbState, &ch, 0) == 1) {
