@@ -641,6 +641,7 @@ void osdGlyph3x5(char c, uint8_t rows[5]) {
         case '\'': { uint8_t g[5]={2,2,0,0,0}; memcpy(rows,g,5); break; }
         case '+': { uint8_t g[5]={0,2,7,2,0}; memcpy(rows,g,5); break; }
         case '=': { uint8_t g[5]={0,7,0,7,0}; memcpy(rows,g,5); break; }
+        case '%': { uint8_t g[5]={5,1,2,4,5}; memcpy(rows,g,5); break; }
         default: break;
     }
 }
@@ -879,4 +880,70 @@ auto Program::netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint
     const uint pw = (uint)promptStr.size() * 6 * sc;
     const uint px = (boxW > pw) ? (boxX + (boxW - pw) / 2) : (boxX + 4);
     osdDrawText(output, stride, boxX + boxW - 4, height, px, boxY + boxH - 15, sc, colPrompt, promptStr, false);
+}
+
+auto Program::drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!output || width < 140 || height < 48 || volumeOsdTimeMs == 0) return;
+    const uint64 nowMs = chrono::millisecond();
+    if(nowMs < volumeOsdTimeMs || (nowMs - volumeOsdTimeMs) > 2000) return;
+
+    const uint stride = pitchBytes >> 2;
+    const uint boxW = 128;
+    const uint boxH = 17;
+    const uint boxX = (width - boxW) / 2;
+    const uint boxY = 8;
+
+    // Darken backdrop (~75%) inside pill
+    for(uint py = boxY; py < min(height, boxY + boxH); ++py) {
+        uint32_t* row = output + py * stride;
+        for(uint px = boxX; px < min(width, boxX + boxW); ++px) {
+            uint32_t p = row[px];
+            uint32_t r = ((p >> 16) & 255) >> 2;
+            uint32_t g = ((p >>  8) & 255) >> 2;
+            uint32_t b = ((p >>  0) & 255) >> 2;
+            row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    auto fillRect = [&](uint rx, uint ry, uint rw, uint rh, uint32_t col) {
+        const uint x1 = min(width, rx + rw);
+        const uint y1 = min(height, ry + rh);
+        for(uint py = ry; py < y1; ++py) {
+            uint32_t* row = output + py * stride;
+            for(uint px = rx; px < x1; ++px) {
+                row[px] = col;
+            }
+        }
+    };
+
+    // 1px border
+    const uint32_t colBorder = 0xFF323E4Eu;
+    fillRect(boxX, boxY, boxW, 1, colBorder);
+    fillRect(boxX, boxY + boxH - 1, boxW, 1, colBorder);
+    fillRect(boxX, boxY, 1, boxH, colBorder);
+    fillRect(boxX + boxW - 1, boxY, 1, boxH, colBorder);
+
+    // Label "VOL"
+    osdDrawText3x5(output, stride, boxX + boxW - 2, height, boxX + 5, boxY + 6, 0xFFE2E8F0u, "VOL", true);
+
+    // Intensity bar (0..200%, 100% tick at midpoint)
+    const uint barX = boxX + 20;
+    const uint barY = boxY + 6;
+    const uint barW = 80;
+    const uint barH = 5;
+    fillRect(barX, barY, barW, barH, 0xFF1E293Bu);
+
+    const uint vol = min(200u, (uint)settings.audio.volume);
+    const uint fillW = (vol * barW) / 200u;
+    const uint32_t fillCol = (vol == 0) ? 0xFF64748Bu : (vol <= 100 ? 0xFF22C55Eu : 0xFFF59E0Bu);
+    if(fillW > 0) {
+        fillRect(barX, barY, fillW, barH, fillCol);
+    }
+    // 100% midpoint tick
+    fillRect(barX + barW / 2, barY - 1, 1, barH + 2, 0xFF94A3B8u);
+
+    // Percentage text
+    char vbuf[16];
+    snprintf(vbuf, sizeof(vbuf), "%u%%", vol);
+    osdDrawText3x5(output, stride, boxX + boxW - 2, height, boxX + 104, boxY + 6, 0xFFF1F5F9u, string{vbuf}, true);
 }

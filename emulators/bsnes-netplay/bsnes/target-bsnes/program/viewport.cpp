@@ -110,6 +110,7 @@ auto Program::viewportRefresh() -> void {
     if(netplay.mode == Netplay::Running && netplay.disconnected) {
       netplayDrawDisconnectModal(output, length << 2, filterWidth, filterHeight);
     }
+    drawVolumeOsd(output, length << 2, filterWidth, filterHeight);
 
     video.release();
     video.output(outputWidth, outputHeight);

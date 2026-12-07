@@ -202,6 +202,8 @@ struct Program : Lock, Emulator::Platform {
   auto netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  uint64 volumeOsdTimeMs = 0;
 
   //video.cpp
   auto updateVideoDriver(Window parent) -> void;

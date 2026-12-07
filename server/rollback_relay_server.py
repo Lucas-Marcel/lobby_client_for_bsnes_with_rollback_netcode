@@ -21,7 +21,7 @@ logger = logging.getLogger("RollbackRelay")
 
 RELAY_REGION = os.environ.get("RELAY_REGION", "BR")
 RELAY_PORT = int(os.environ.get("RELAY_PORT", "7005"))
-MASTER_LOBBY_HOST = os.environ.get("MASTER_LOBBY_HOST", "34.23.195.229")
+MASTER_LOBBY_HOST = os.environ.get("MASTER_LOBBY_HOST", "127.0.0.1")
 MASTER_LOBBY_PORT = int(os.environ.get("MASTER_LOBBY_PORT", "7078"))
 PUBLIC_IP = os.environ.get("PUBLIC_IP", "34.39.206.223")
 

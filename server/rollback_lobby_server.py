@@ -8,6 +8,7 @@ Standalone Rollback Client Lobby & Matchmaking Server
 """
 
 import asyncio
+import ctypes
 import json
 import logging
 import os
@@ -203,6 +204,34 @@ class RollbackLobbyServer:
         self.endpoint_to_match: Dict[Tuple[str, int], Tuple[dict, str]] = {}
         self.public_ip = detect_public_ip()
         self._next_id = 1
+        self._next_match_id = 1
+        self._fast_relay = None
+        self._load_fast_relay()
+
+    def _load_fast_relay(self):
+        so_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay_fast.so")
+        if not os.path.isfile(so_path):
+            return
+        try:
+            lib = ctypes.CDLL(so_path)
+            lib.relay_start.argtypes = [ctypes.c_uint16]
+            lib.relay_start.restype = ctypes.c_int
+            lib.relay_add_1v1.argtypes = [ctypes.c_uint32, ctypes.c_char_p, ctypes.c_char_p]
+            lib.relay_add_1v1.restype = ctypes.c_int
+            lib.relay_remove_1v1.argtypes = [ctypes.c_uint32]
+            lib.relay_remove_1v1.restype = None
+            lib.relay_pop_stun_event.argtypes = [
+                ctypes.c_char_p, ctypes.c_int,
+                ctypes.c_char_p, ctypes.c_int,
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            lib.relay_pop_stun_event.restype = ctypes.c_int
+            if lib.relay_start(UDP_PORT) == 0:
+                self._fast_relay = lib
+                logger.info(f"C epoll fast-relay active on UDP 0.0.0.0:{UDP_PORT} (relay_fast.so)")
+        except Exception as e:
+            logger.warning(f"Failed to load relay_fast.so, using Python asyncio UDP: {e}")
+            self._fast_relay = None
 
     async def resolve_country(self, session: ClientSession, ip: str):
         if ip.startswith(("127.", "10.", "192.168.", "172.16.", "172.17.")):
@@ -277,6 +306,8 @@ class RollbackLobbyServer:
         kept = []
         for m in self.active_matches:
             if m.get("p1_id") == client_id or m.get("p2_id") == client_id:
+                if self._fast_relay and m.get("fast_id"):
+                    self._fast_relay.relay_remove_1v1(m["fast_id"])
                 for k in ("p1_addr", "p2_addr"):
                     ep = m.get(k)
                     if ep and ep in self.endpoint_to_match:
@@ -370,8 +401,16 @@ class RollbackLobbyServer:
                     logger.warning("BR relay TCP connection lost; falling back to US relay.")
                     self.relays.pop("BR", None)
             if not dispatched_br:
+                self._next_match_id += 1
+                relay_match["fast_id"] = self._next_match_id
+                if self._fast_relay:
+                    self._fast_relay.relay_add_1v1(
+                        relay_match["fast_id"],
+                        p1_pub.encode("utf-8"),
+                        p2_pub.encode("utf-8"),
+                    )
                 self.active_matches.append(relay_match)
-                logger.info(f"MATCH_START [RELAY US]: {host_sess.name} <-> {join_sess.name} via {relay_ip}:{relay_port}")
+                logger.info(f"MATCH_START [RELAY]: {host_sess.name} <-> {join_sess.name} via {relay_ip}:{relay_port}")
 
             host_target_ip = relay_ip
             join_target_ip = relay_ip
@@ -731,9 +770,31 @@ class RollbackLobbyServer:
             for m in stale:
                 self.remove_matches_for_client(m["p1_id"])
 
+    async def stun_poll_loop(self):
+        cid_buf = ctypes.create_string_buffer(64)
+        ip_buf = ctypes.create_string_buffer(32)
+        port_val = ctypes.c_int(0)
+        while True:
+            while self._fast_relay and self._fast_relay.relay_pop_stun_event(cid_buf, 64, ip_buf, 32, ctypes.byref(port_val)) == 1:
+                cid = cid_buf.value.decode("utf-8", errors="ignore").strip()
+                ip = ip_buf.value.decode("utf-8", errors="ignore").strip()
+                port = int(port_val.value)
+                sess = self.clients.get(cid)
+                if sess:
+                    changed = (sess.stun_ip != ip or sess.stun_port != port)
+                    sess.stun_ip = ip
+                    sess.stun_port = port
+                    if changed:
+                        logger.info(f"STUN: {sess.name} ({cid}) -> {ip}:{port}")
+                    await sess.send({"type": "STUN_ACK", "stun_ip": ip, "stun_port": port})
+            await asyncio.sleep(0.05)
+
     async def start(self):
         loop = asyncio.get_running_loop()
-        await loop.create_datagram_endpoint(lambda: UDPRelayProtocol(self), local_addr=("0.0.0.0", UDP_PORT))
+        if not self._fast_relay:
+            await loop.create_datagram_endpoint(lambda: UDPRelayProtocol(self), local_addr=("0.0.0.0", UDP_PORT))
+        else:
+            asyncio.create_task(self.stun_poll_loop())
         server = await asyncio.start_server(self.handle_client, "0.0.0.0", LOBBY_PORT)
         logger.info(f"Rollback Lobby TCP listening on 0.0.0.0:{LOBBY_PORT} (Public IP: {self.public_ip})")
         asyncio.create_task(self.cleanup_loop())

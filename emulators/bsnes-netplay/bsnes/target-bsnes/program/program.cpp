@@ -121,21 +121,31 @@ auto Program::main() -> void {
     if(!netplay.chat.typing) {
       static bool volDownPrev = false;
       static bool volUpPrev = false;
+      static uint64 volDownNextMs = 0;
+      static uint64 volUpNextMs = 0;
+      static bool volDirty = false;
+      const uint64 nowMs = chrono::millisecond();
       const bool volDownNow = ((GetAsyncKeyState(VK_OEM_MINUS) & 0x8000) != 0)
                            || ((GetAsyncKeyState(VK_SUBTRACT)  & 0x8000) != 0);
       const bool volUpNow   = ((GetAsyncKeyState(VK_OEM_PLUS)  & 0x8000) != 0)
                            || ((GetAsyncKeyState(VK_ADD)       & 0x8000) != 0);
-      if(volDownNow && !volDownPrev) {
+      if(volDownNow && (!volDownPrev || nowMs >= volDownNextMs)) {
         settings.audio.volume = (settings.audio.volume >= 5) ? (settings.audio.volume - 5) : 0;
         updateAudioEffects();
-        settings.save();
-        showMessage({"Volume: ", settings.audio.volume, "%"});
+        volumeOsdTimeMs = nowMs;
+        volDirty = true;
+        volDownNextMs = nowMs + (volDownPrev ? 60 : 280);
       }
-      if(volUpNow && !volUpPrev) {
+      if(volUpNow && (!volUpPrev || nowMs >= volUpNextMs)) {
         settings.audio.volume = min(200u, settings.audio.volume + 5);
         updateAudioEffects();
+        volumeOsdTimeMs = nowMs;
+        volDirty = true;
+        volUpNextMs = nowMs + (volUpPrev ? 60 : 280);
+      }
+      if(volDirty && !volDownNow && !volUpNow) {
         settings.save();
-        showMessage({"Volume: ", settings.audio.volume, "%"});
+        volDirty = false;
       }
       volDownPrev = volDownNow;
       volUpPrev = volUpNow;

@@ -273,7 +273,7 @@ void AutoUpdater::start_check(const std::string& server_host) {
 
     m_thread = std::thread([this, server_host]() {
         std::string body;
-        if (http_get_raw(server_host, 7077, "/api/version", body, 4000) && !m_abort.load()) {
+        if (http_get_raw(server_host, 7078, "/api/version", body, 4000) && !m_abort.load()) {
             if (apply_version_json(body)) {
                 m_state.store(static_cast<int>(UpdateState::Available));
                 return;
@@ -346,7 +346,7 @@ void AutoUpdater::start_download(const std::string& server_host) {
             }
         } else {
             std::string bin;
-            if (!http_get_raw(server_host, 7077, url, bin, 120000)) {
+            if (!http_get_raw(server_host, 7078, url, bin, 120000)) {
                 if (!m_abort.load()) {
                     std::lock_guard<std::mutex> lk(m_mutex);
                     m_error = "Download failed (server unreachable or timeout).";

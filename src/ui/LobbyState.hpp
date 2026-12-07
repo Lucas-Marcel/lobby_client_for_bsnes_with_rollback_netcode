@@ -111,7 +111,7 @@ struct UserProfile {
     int theme_idx = 0;         // 0..5
     bool challenge_sound = true;
     int language_idx = 0;      // 0: en, 1: es, 2: pt
-    std::string server_host = "34.23.195.229";
+    std::string server_host = "127.0.0.1";
     int server_port = 7078;
     int default_room_idx = 0;
     int default_delay = 0;

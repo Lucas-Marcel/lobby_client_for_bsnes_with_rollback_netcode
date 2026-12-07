@@ -234,6 +234,7 @@ auto Program::videoFrame(const uint16* data, uint pitch, uint width, uint height
         netplayDrawDisconnectModal((uint32_t*)output, length, filterWidth, filterHeight);
       }
     }
+    drawVolumeOsd((uint32_t*)output, length, filterWidth, filterHeight);
     video.release();
     video.output(outputWidth, outputHeight);
   }

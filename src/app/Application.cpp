@@ -14,6 +14,8 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #include "ui/LobbyView.hpp"
@@ -159,6 +161,32 @@ bool Application::init(const std::string& title, int width, int height) {
 
     m_textures.init(m_renderer);
     m_emulators.load("emulators.json");
+    {
+        auto read_server_host = [&](const std::filesystem::path& p) -> bool {
+            std::ifstream ifs(p);
+            if (!ifs.is_open()) return false;
+            std::string line;
+            if (std::getline(ifs, line)) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    m_lobby.profile.server_host = line;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!read_server_host("server_host.txt")) {
+#ifdef _WIN32
+            char exe_buf[MAX_PATH]{};
+            const DWORD len = GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+            if (len > 0 && len < MAX_PATH) {
+                read_server_host(std::filesystem::path(exe_buf).parent_path() / "server_host.txt");
+            }
+#endif
+        }
+    }
 
     netcode::LobbyClientCallbacks net_cb;
     net_cb.on_incoming_challenge = [this](const ui::IncomingChallenge& /*inc*/) {
