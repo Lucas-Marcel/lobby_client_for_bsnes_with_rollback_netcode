@@ -77,6 +77,7 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
 
     gekko_create(&netplay.session, isSpectating ? GekkoSpectateSession : GekkoGameSession);
     gekko_start(netplay.session, &netplay.config);
+    gekko_set_disconnect_timeout(netplay.session, 10000);
     gekko_net_adapter_set(netplay.session, gekko_default_adapter(port));
 
     if(!isSpectating) {
