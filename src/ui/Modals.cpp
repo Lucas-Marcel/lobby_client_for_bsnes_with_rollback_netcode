@@ -1086,10 +1086,15 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
     }
 }
 
-void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode::AutoUpdater* updater) {
-    center_next_modal(520.0f, 290.0f);
+void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode::AutoUpdater* updater, const ModalCallbacks& callbacks) {
+    center_next_modal(520.0f, 335.0f);
+    const bool mandatory = updater && (
+        updater->state() == netcode::UpdateState::Available ||
+        updater->state() == netcode::UpdateState::Downloading ||
+        updater->state() == netcode::UpdateState::ReadyToRestart
+    );
     bool open = true;
-    if (ImGui::BeginPopupModal("Auto-Updater##Modal6", &open,
+    if (ImGui::BeginPopupModal("Auto-Updater##Modal6", mandatory ? nullptr : &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::TextColored(theme.accent, "CLIENT AUTO-UPDATER");
         ImGui::Separator();
@@ -1146,10 +1151,8 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
                 ImGui::PopStyleColor(2);
                 ImGui::PopStyleVar();
                 ImGui::SameLine();
-                if (ImGui::Button("Skip", ImVec2(100.0f, 34.0f))) {
-                    updater->skip_update();
-                    state.active_modal = ModalType::None;
-                    ImGui::CloseCurrentPopup();
+                if (ImGui::Button("No", ImVec2(100.0f, 34.0f))) {
+                    if (callbacks.on_exit_app) callbacks.on_exit_app();
                 }
             } else {
                 if (st != netcode::UpdateState::Checking && st != netcode::UpdateState::Downloading) {
@@ -1166,7 +1169,7 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
         }
         ImGui::EndPopup();
     }
-    if (!open) {
+    if (!mandatory && !open) {
         state.active_modal = ModalType::None;
     }
 }
@@ -1554,7 +1557,7 @@ void render_active_modal(
             break;
         case ModalType::AutoUpdater:
             ImGui::OpenPopup("Auto-Updater##Modal6");
-            render_updater_modal(state, theme, updater);
+            render_updater_modal(state, theme, updater, callbacks);
             break;
         case ModalType::ReplaysBrowser:
             ImGui::OpenPopup("Replays Browser##Modal7");

@@ -354,7 +354,11 @@ void Application::handle_events() {
                 SDL_SetWindowFullscreen(m_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
             }
         } else if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) {
-            if (m_lobby.active_modal != ui::ModalType::None) {
+            const auto ust = m_updater.state();
+            const bool update_locked = (ust == netcode::UpdateState::Available ||
+                                        ust == netcode::UpdateState::Downloading ||
+                                        ust == netcode::UpdateState::ReadyToRestart);
+            if (!update_locked && m_lobby.active_modal != ui::ModalType::None) {
                 m_lobby.active_modal = ui::ModalType::None;
             }
         }
@@ -362,15 +366,20 @@ void Application::handle_events() {
 }
 
 void Application::update(double /*dt_seconds*/) {
-    m_lobby_client.poll(m_lobby);
-    poll_chat_bridge();
-    if (m_updater.state() == netcode::UpdateState::Available &&
-        !m_update_prompted &&
-        m_lobby.active_modal == ui::ModalType::None) {
+    const auto ust = m_updater.state();
+    if (ust == netcode::UpdateState::Available ||
+        ust == netcode::UpdateState::Downloading ||
+        ust == netcode::UpdateState::ReadyToRestart) {
+        if (m_lobby_client.is_connected()) {
+            m_lobby_client.disconnect(m_lobby);
+        }
         m_update_prompted = true;
         m_lobby.active_modal = ui::ModalType::AutoUpdater;
+    } else if (ust != netcode::UpdateState::Checking && ust != netcode::UpdateState::Idle) {
+        m_lobby_client.poll(m_lobby);
     }
-    if (m_updater.state() == netcode::UpdateState::ReadyToRestart) {
+    poll_chat_bridge();
+    if (ust == netcode::UpdateState::ReadyToRestart) {
         m_running = false;
     }
     if (core::EmulatorRegistry::poll_process_exited(m_active_emu_process)) {
@@ -523,6 +532,9 @@ void Application::render() {
     ui::ModalCallbacks modal_cb;
     modal_cb.on_theme_changed = [](int theme_idx) {
         ui::apply_imgui_theme(ui::get_theme(theme_idx));
+    };
+    modal_cb.on_exit_app = [this]() {
+        m_running = false;
     };
     modal_cb.on_send_challenge = [this, ensure_up_to_date](const ui::ChallengeDraft& draft) {
         if (!ensure_up_to_date()) return;
