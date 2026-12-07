@@ -220,6 +220,8 @@ class RollbackLobbyServer:
             lib.relay_add_1v1.restype = ctypes.c_int
             lib.relay_remove_1v1.argtypes = [ctypes.c_uint32]
             lib.relay_remove_1v1.restype = None
+            lib.relay_is_idle.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+            lib.relay_is_idle.restype = ctypes.c_int
             lib.relay_pop_stun_event.argtypes = [
                 ctypes.c_char_p, ctypes.c_int,
                 ctypes.c_char_p, ctypes.c_int,
@@ -796,7 +798,13 @@ class RollbackLobbyServer:
         while True:
             await asyncio.sleep(15)
             now = time.time()
-            stale = [m for m in self.active_matches if (now - m.get("last_activity", now)) > 120]
+            stale = []
+            for m in self.active_matches:
+                if self._fast_relay and m.get("fast_id"):
+                    if self._fast_relay.relay_is_idle(m["fast_id"], 120000) == 1:
+                        stale.append(m)
+                elif (now - m.get("last_activity", now)) > 120:
+                    stale.append(m)
             for m in stale:
                 self.remove_matches_for_client(m["p1_id"])
 

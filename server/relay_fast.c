@@ -289,6 +289,20 @@ void relay_remove_1v1(uint32_t match_id) {
     pthread_mutex_unlock(&g_lock);
 }
 
+int relay_is_idle(uint32_t match_id, uint32_t max_idle_ms) {
+    uint64_t t_ms = now_ms();
+    int idle = 1;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < MAX_1V1_MATCHES; ++i) {
+        if (g_1v1[i].active && g_1v1[i].match_id == match_id) {
+            idle = (t_ms >= g_1v1[i].last_activity_ms && (t_ms - g_1v1[i].last_activity_ms) >= (uint64_t)max_idle_ms) ? 1 : 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return idle;
+}
+
 int relay_pop_stun_event(char *out_cid, int cid_len, char *out_ip, int ip_len, int *out_port) {
     pthread_mutex_lock(&g_lock);
     if (g_stun_head == g_stun_tail) {
