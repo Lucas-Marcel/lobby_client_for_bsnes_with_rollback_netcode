@@ -727,11 +727,28 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         }
     }
 
+    const string p1Name = netplayP1Name ? netplayP1Name : string{"PLAYER 1"};
+    const string p2Name = netplayP2Name ? netplayP2Name : string{"PLAYER 2"};
+    const string p1Prefix = {p1Name, ":"};
+    const string p2Prefix = {p2Name, ":"};
+
     for(uint li = 0; li < (uint)lines.size(); ++li) {
         const string& txt = lines[li];
+        const uint y = by0 + pad + li * lineH;
+        const uint x0 = bx0 + pad;
+        const uint maxX = bx0 + boxW;
         const bool isPrompt = netplay.chat.typing && (li + 1 == (uint)lines.size());
-        const uint32_t col = isPrompt ? 0xFF38BDF8u : 0xFFF1F5F9u;
-        osdDrawText3x5(output, stride, bx0 + boxW, height, bx0 + pad, by0 + pad + li * lineH, col, txt, true);
+        if(isPrompt) {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, txt, true);
+        } else if(txt.beginsWith(p1Prefix)) {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFFF3C3Cu, p1Name, true);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xFFF1F5F9u, txt.slice(p1Name.size()), true);
+        } else if(txt.beginsWith(p2Prefix)) {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, p2Name, true);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p2Name.size() * charW, y, 0xFFF1F5F9u, txt.slice(p2Name.size()), true);
+        } else {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFF1F5F9u, txt, true);
+        }
     }
 }
 
