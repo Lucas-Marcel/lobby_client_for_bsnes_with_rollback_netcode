@@ -32,6 +32,8 @@ typedef struct {
     struct sockaddr_in p2_addr;
     int p1_bound;
     int p2_bound;
+    uint64_t p1_last_recv_ms;
+    uint64_t p2_last_recv_ms;
     uint64_t last_activity_ms;
 } match_1v1_t;
 
@@ -116,6 +118,7 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
         match_1v1_t *m = &g_1v1[i];
         if (!m->active) continue;
         if (m->p1_bound && addr_eq(src, &m->p1_addr)) {
+            m->p1_last_recv_ms = t_ms;
             m->last_activity_ms = t_ms;
             if (!is_punch && m->p2_bound) {
                 dst = m->p2_addr;
@@ -126,6 +129,7 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
             return;
         }
         if (m->p2_bound && addr_eq(src, &m->p2_addr)) {
+            m->p2_last_recv_ms = t_ms;
             m->last_activity_ms = t_ms;
             if (!is_punch && m->p1_bound) {
                 dst = m->p1_addr;
@@ -148,11 +152,21 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
         } else if (len >= 13 && memcmp(buf, "RELAY_PUNCH:", 12) == 0) {
             if (buf[12] == '1') is_p1 = 1;
             else if (buf[12] == '2') is_p2 = 1;
+        } else if (!m->p1_bound && (m->p1_ip == 0 || src->sin_addr.s_addr == m->p1_ip)) {
+            is_p1 = 1;
+        } else if (!m->p2_bound && (m->p2_ip == 0 || src->sin_addr.s_addr == m->p2_ip)) {
+            is_p2 = 1;
+        } else if (m->p1_bound && m->p2_bound && (m->p1_ip == 0 || src->sin_addr.s_addr == m->p1_ip)) {
+            uint64_t p1_idle = (t_ms >= m->p1_last_recv_ms) ? (t_ms - m->p1_last_recv_ms) : 0;
+            uint64_t p2_idle = (t_ms >= m->p2_last_recv_ms) ? (t_ms - m->p2_last_recv_ms) : 0;
+            if (p2_idle > p1_idle) is_p2 = 1;
+            else is_p1 = 1;
         }
 
         if (is_p1) {
             m->p1_addr = *src;
             m->p1_bound = 1;
+            m->p1_last_recv_ms = t_ms;
             m->last_activity_ms = t_ms;
             if (!is_punch && m->p2_bound) {
                 dst = m->p2_addr;
@@ -165,6 +179,7 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
         if (is_p2) {
             m->p2_addr = *src;
             m->p2_bound = 1;
+            m->p2_last_recv_ms = t_ms;
             m->last_activity_ms = t_ms;
             if (!is_punch && m->p1_bound) {
                 dst = m->p1_addr;

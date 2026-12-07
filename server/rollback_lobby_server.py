@@ -144,6 +144,7 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
         if mapping:
             match, role = mapping
             target_key = "p2_addr" if role == "p1" else "p1_addr"
+            match[f"{role}_last_recv"] = now_ts
             match["last_activity"] = now_ts
             if not is_punch:
                 target = match.get(target_key)
@@ -170,6 +171,17 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
                     is_p1 = True
                 elif slot == "2":
                     is_p2 = True
+            elif not m.get("p1_addr") and (m["p1_ip"] == "0.0.0.0" or addr[0] == m["p1_ip"]):
+                is_p1 = True
+            elif not m.get("p2_addr") and (m["p2_ip"] == "0.0.0.0" or addr[0] == m["p2_ip"]):
+                is_p2 = True
+            elif m.get("p1_addr") and m.get("p2_addr") and addr[0] in (m["p1_ip"], m["p2_ip"]):
+                p1_idle = now_ts - m.get("p1_last_recv", 0)
+                p2_idle = now_ts - m.get("p2_last_recv", 0)
+                if p2_idle > p1_idle:
+                    is_p2 = True
+                else:
+                    is_p1 = True
 
             if is_p1:
                 old = m.get("p1_addr")
@@ -177,6 +189,7 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
                     del self.server.endpoint_to_match[old]
                 m["p1_addr"] = addr
                 self.server.endpoint_to_match[addr] = (m, "p1")
+                m["p1_last_recv"] = now_ts
                 m["last_activity"] = now_ts
                 logger.info(f"UDP Relay: Bound P1 {m['p1_name']} -> {addr}")
                 if not is_punch and m.get("p2_addr"):
@@ -188,6 +201,7 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
                     del self.server.endpoint_to_match[old]
                 m["p2_addr"] = addr
                 self.server.endpoint_to_match[addr] = (m, "p2")
+                m["p2_last_recv"] = now_ts
                 m["last_activity"] = now_ts
                 logger.info(f"UDP Relay: Bound P2 {m['p2_name']} -> {addr}")
                 if not is_punch and m.get("p1_addr"):
