@@ -201,6 +201,7 @@ struct Program : Lock, Emulator::Platform {
   auto netplayPollChat() -> void;
   auto netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   uint64 volumeOsdTimeMs = 0;
@@ -319,6 +320,9 @@ public:
   uint8 netplayLocalPlayer = 0;
   uint8 netplayRollback = 8;
   uint8 netplayDelay = 0;
+  string netplayP1Name = "PLAYER 1";
+  string netplayP2Name = "PLAYER 2";
+  uint netplayFormat = 0;
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;
   bool stressTestEnabled = false;

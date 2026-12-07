@@ -264,6 +264,14 @@ bool Application::init(const std::string& title, int width, int height) {
         params.local_port = info.local_port;
         params.remote_port = info.remote_port;
         params.delay_frames = info.delay;
+        params.format = info.format;
+        if (params.is_host) {
+            params.p1_name = m_lobby.profile.nickname;
+            params.p2_name = info.opponent_name;
+        } else {
+            params.p1_name = info.opponent_name;
+            params.p2_name = m_lobby.profile.nickname;
+        }
 
         // Pre-punch NAT pinhole / register with UDP relay before spawning the emulator
         netcode::LobbyClient::punch_peer(

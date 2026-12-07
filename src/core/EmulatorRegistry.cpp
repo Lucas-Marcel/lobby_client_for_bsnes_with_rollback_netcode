@@ -287,7 +287,12 @@ bool EmulatorRegistry::launch_netplay(
     void** out_process_handle
 ) const {
     const std::string& tmpl = params.is_host ? cfg.host_args : cfg.join_args;
-    const std::string args = expand_args(tmpl, params);
+    std::string args = expand_args(tmpl, params);
+    if (cfg.id == "bsnes") {
+        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + params.p1_name + "\"";
+        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
+        if (params.format > 0) args += " --netplay-format=" + std::to_string(params.format);
+    }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }
 

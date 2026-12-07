@@ -53,6 +53,12 @@ auto nall::main(Arguments arguments) -> void {
       program.netplayDelay = argument.trimLeft("--netplay-delay=", 1L).natural();
     } else if(argument.beginsWith("--netplay-rollback=")) {
       program.netplayRollback = argument.trimLeft("--netplay-rollback=", 1L).natural();
+    } else if(argument.beginsWith("--netplay-p1=")) {
+      program.netplayP1Name = argument.trimLeft("--netplay-p1=", 1L);
+    } else if(argument.beginsWith("--netplay-p2=")) {
+      program.netplayP2Name = argument.trimLeft("--netplay-p2=", 1L);
+    } else if(argument.beginsWith("--netplay-format=")) {
+      program.netplayFormat = argument.trimLeft("--netplay-format=", 1L).natural();
     } else if(inode::exists(argument)) {
       //game without option
       program.gameQueue.append({"Auto;", argument});

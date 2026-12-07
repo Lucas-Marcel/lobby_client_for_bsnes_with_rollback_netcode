@@ -891,7 +891,7 @@ auto Program::drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint 
     const uint boxW = 128;
     const uint boxH = 17;
     const uint boxX = (width - boxW) / 2;
-    const uint boxY = 8;
+    const uint boxY = (netplay.mode == Netplay::Running) ? 20 : 8;
 
     // Darken backdrop (~75%) inside pill
     for(uint py = boxY; py < min(height, boxY + boxH); ++py) {
@@ -946,4 +946,49 @@ auto Program::drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint 
     char vbuf[16];
     snprintf(vbuf, sizeof(vbuf), "%u%%", vol);
     osdDrawText3x5(output, stride, boxX + boxW - 2, height, boxX + 104, boxY + 6, 0xFFF1F5F9u, string{vbuf}, true);
+}
+
+auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!output || width < 128 || height < 64) return;
+    const uint stride = pitchBytes >> 2;
+    const uint charW = 4;
+
+    const string p1 = netplayP1Name ? netplayP1Name : string{"PLAYER 1"};
+    const string p2 = netplayP2Name ? netplayP2Name : string{"PLAYER 2"};
+    const string vs = (netplayFormat > 0) ? string{"FT", netplayFormat} : string{"VS"};
+
+    const uint gap = 6;
+    const uint w1 = (uint)p1.size() * charW;
+    const uint wVs = (uint)vs.size() * charW;
+    const uint w2 = (uint)p2.size() * charW;
+
+    const uint cx = width / 2;
+    const uint vsX = (cx > wVs / 2) ? (cx - wVs / 2) : 0;
+    const uint p1X = (vsX > w1 + gap) ? (vsX - gap - w1) : 0;
+    const uint p2X = vsX + wVs + gap;
+
+    const uint halfSpan = max(cx - p1X, (p2X + w2) - cx);
+    const uint padX = 5;
+    const uint padY = 2;
+    const uint barX0 = (cx > halfSpan + padX) ? (cx - halfSpan - padX) : 0;
+    const uint barX1 = min(width, cx + halfSpan + padX);
+    const uint barY0 = 3;
+    const uint barY1 = min(height, barY0 + 5 + padY * 2);
+
+    // Dark translucent backdrop bar (~70% darken)
+    for(uint py = barY0; py < barY1; ++py) {
+        uint32_t* row = output + py * stride;
+        for(uint px = barX0; px < barX1; ++px) {
+            uint32_t p = row[px];
+            uint32_t r = ((p >> 16) & 255) >> 2;
+            uint32_t g = ((p >>  8) & 255) >> 2;
+            uint32_t b = ((p >>  0) & 255) >> 2;
+            row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    const uint textY = barY0 + padY;
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0xFFFF3C3Cu, p1, true);   // P1 Crimson Red
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0xFF22C55Eu, vs, true);   // VS / FT Green
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0xFF38BDF8u, p2, true);   // P2 Cyan
 }

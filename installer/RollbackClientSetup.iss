@@ -34,6 +34,9 @@ Name: "{app}\assets\thumbnails\bsnes"
 
 [Files]
 Source: "..\build\rollback_client.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifexist "..\build\server_host.txt"
+Source: "..\build\server_host.txt"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "output\version.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\SDL2.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\libgcc_s_seh-1.dll"; DestDir: "{app}"; Flags: ignoreversion

@@ -24,6 +24,9 @@ struct NetplayLaunchParams {
     int local_port = 7000;
     int remote_port = 7001;
     int delay_frames = 2;
+    int format = 0;
+    std::string p1_name;
+    std::string p2_name;
 };
 
 /// Manages registered emulators (bsnes, MAME, custom), persists them to JSON,
