@@ -610,11 +610,7 @@ void Application::render() {
 }
 
 void Application::play_challenge_sound() {
-    if (!m_lobby.profile.challenge_sound || m_audio_device == 0 || !m_challenge_wav_buf) {
-        return;
-    }
-    SDL_ClearQueuedAudio(m_audio_device);
-    SDL_QueueAudio(m_audio_device, m_challenge_wav_buf, m_challenge_wav_len);
+    return;
 }
 
 void Application::push_system_chat(const std::string& text) {

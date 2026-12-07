@@ -20,10 +20,12 @@ powershell -NoProfile -Command ^
   "$setup = '%~dp0output\RollbackClientSetup-v%APP_VER%.exe';" ^
   "$sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower();" ^
   "$sz = (Get-Item $setup).Length;" ^
+  "Set-Content -Path '%~dp0output\exe_sha256.txt' -Value $sha -Encoding ASCII;" ^
+  "Set-Content -Path '%~dp0output\url.txt' -Value '/api/update/download' -Encoding ASCII;" ^
   "$json = [ordered]@{ version='%APP_VER%'; exe_sha256=$sha; size=$sz; package_type='installer'; url='/api/update/download' } | ConvertTo-Json;" ^
   "Set-Content -Path '%~dp0output\update_manifest.json' -Value $json -Encoding UTF8"
 
 echo.
 echo [OK] Installer ready: %~dp0output\RollbackClientSetup-v%APP_VER%.exe (v%APP_VER%)
-echo [OK] Version file:    %~dp0output\version.txt
+echo [OK] Version files:   %~dp0output\version.txt, exe_sha256.txt, url.txt
 echo [OK] Update manifest: %~dp0output\update_manifest.json

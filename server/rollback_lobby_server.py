@@ -661,23 +661,39 @@ class RollbackLobbyServer:
                     await send_http("200 OK", "application/json", f.read())
                 return
             ver_file = os.path.join(updates_dir, "version.txt")
+            sha_file = os.path.join(updates_dir, "exe_sha256.txt")
+            url_file = os.path.join(updates_dir, "url.txt")
             setups = sorted(glob.glob(os.path.join(updates_dir, "RollbackClientSetup-*.exe")))
             pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
-            if os.path.isfile(ver_file) and os.path.isfile(pkg):
+            if os.path.isfile(ver_file) and (os.path.isfile(pkg) or os.path.isfile(url_file)):
                 with open(ver_file, "r", encoding="utf-8") as vf:
                     ver = vf.read().strip()
-                exe_path = os.path.join(updates_dir, "rollback_client.exe")
-                hash_target = exe_path if os.path.isfile(exe_path) else pkg
-                h = hashlib.sha256()
-                with open(hash_target, "rb") as hf:
-                    for chunk in iter(lambda: hf.read(65536), b""):
-                        h.update(chunk)
+                url = "/api/update/download"
+                if os.path.isfile(url_file):
+                    with open(url_file, "r", encoding="utf-8") as uf:
+                        u = uf.read().strip()
+                        if u:
+                            url = u
+                sha_hex = ""
+                if os.path.isfile(sha_file):
+                    with open(sha_file, "r", encoding="utf-8") as sf:
+                        sha_hex = sf.read().strip().lower()
+                if not sha_hex and os.path.isfile(pkg):
+                    exe_path = os.path.join(updates_dir, "rollback_client.exe")
+                    hash_target = exe_path if os.path.isfile(exe_path) else pkg
+                    h = hashlib.sha256()
+                    with open(hash_target, "rb") as hf:
+                        for chunk in iter(lambda: hf.read(65536), b""):
+                            h.update(chunk)
+                    sha_hex = h.hexdigest()
+                pkg_size = os.path.getsize(pkg) if os.path.isfile(pkg) else 1048576
+                is_inst = ("setup" in url.lower()) or bool(setups)
                 payload = json.dumps({
                     "version": ver,
-                    "exe_sha256": h.hexdigest(),
-                    "size": os.path.getsize(pkg),
-                    "package_type": "installer" if setups else "exe",
-                    "url": "/api/update/download",
+                    "exe_sha256": sha_hex,
+                    "size": pkg_size,
+                    "package_type": "installer" if is_inst else "exe",
+                    "url": url,
                 }).encode("utf-8")
                 await send_http("200 OK", "application/json", payload)
                 return
