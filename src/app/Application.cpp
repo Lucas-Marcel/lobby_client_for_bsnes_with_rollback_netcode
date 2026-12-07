@@ -267,6 +267,7 @@ bool Application::init(const std::string& title, int width, int height) {
         params.remote_port = info.remote_port;
         params.delay_frames = info.delay;
         params.format = info.format;
+        params.mode = info.mode;
         if (params.is_host) {
             params.p1_name = m_lobby.profile.nickname;
             params.p2_name = info.opponent_name;

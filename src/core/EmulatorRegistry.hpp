@@ -25,6 +25,7 @@ struct NetplayLaunchParams {
     int remote_port = 7001;
     int delay_frames = 2;
     int format = 0;
+    std::string mode;
     std::string p1_name;
     std::string p2_name;
 };

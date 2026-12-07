@@ -779,6 +779,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         netplay.stats.strPerf = buf;
         snprintf(buf, sizeof(buf), "FT:%.2fms", avgFt);
         netplay.stats.strFt = buf;
+        netplay.stats.strMode = netplayConnMode ? netplayConnMode : string{"P2P"};
         snprintf(buf, sizeof(buf), "Ping:%dms", pingMs);
         netplay.stats.strPing = buf;
         snprintf(buf, sizeof(buf), "J:%d", jitterMs);
@@ -796,15 +797,16 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint stride = pitchBytes >> 2;
     const uint32_t greenCol = 0xFF00FF00u;
 
-    const string* rows[6] = {
+    const string* rows[7] = {
         &netplay.stats.strPerf,
         &netplay.stats.strFt,
+        &netplay.stats.strMode,
         &netplay.stats.strPing,
         &netplay.stats.strJitter,
         &netplay.stats.strDelay,
         &netplay.stats.strRb
     };
-    for(uint i = 0; i < 6; ++i) {
+    for(uint i = 0; i < 7; ++i) {
         const uint w = (uint)rows[i]->size() * charW;
         const uint x = (width > w + padX) ? (width - w - padX) : 0;
         const uint y = padX + i * lineH;

@@ -166,6 +166,7 @@ struct Program : Lock, Emulator::Platform {
       uint64 lastHudMs = 0;
       string strPerf;
       string strFt;
+      string strMode;
       string strPing;
       string strJitter;
       string strDelay;
@@ -324,6 +325,7 @@ public:
   string netplayP1Name = "PLAYER 1";
   string netplayP2Name = "PLAYER 2";
   uint netplayFormat = 0;
+  string netplayConnMode = "P2P";
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;
   bool stressTestEnabled = false;

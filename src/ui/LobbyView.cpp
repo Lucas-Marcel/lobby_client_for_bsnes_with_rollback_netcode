@@ -718,7 +718,7 @@ void render_lobby_dashboard(
     // MAIN CONTENT: CHAT | PLAYING MATCHES | PLAYERS
     // =========================================================================
     const float body_h = ImGui::GetContentRegionAvail().y;
-    const float players_w = 340.0f;
+    const float players_w = 400.0f;
     const float matches_w = std::clamp(std::floor(total_w * 0.28f), 320.0f, 380.0f);
     const float chat_w = std::max(260.0f, total_w - players_w - matches_w - gap * 2.0f);
 
@@ -1041,7 +1041,7 @@ void render_lobby_dashboard(
                 const float watch_area_w = 34.0f;
                 const float content_w = mw - watch_area_w;
                 const float vs_w = ImGui::CalcTextSize("vs").x;
-                const float vs_cx = mp0.x + content_w * 0.46f;
+                const float vs_cx = mp0.x + content_w * 0.50f;
                 const float vs_x = vs_cx - vs_w * 0.5f;
 
                 // Static "vs" at center-left

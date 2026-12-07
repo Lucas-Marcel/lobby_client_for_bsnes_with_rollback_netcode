@@ -59,6 +59,8 @@ auto nall::main(Arguments arguments) -> void {
       program.netplayP2Name = argument.trimLeft("--netplay-p2=", 1L);
     } else if(argument.beginsWith("--netplay-format=")) {
       program.netplayFormat = argument.trimLeft("--netplay-format=", 1L).natural();
+    } else if(argument.beginsWith("--netplay-mode=")) {
+      program.netplayConnMode = argument.trimLeft("--netplay-mode=", 1L);
     } else if(inode::exists(argument)) {
       //game without option
       program.gameQueue.append({"Auto;", argument});

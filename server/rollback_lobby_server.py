@@ -473,7 +473,7 @@ class RollbackLobbyServer:
         mtype = msg.get("type", "")
 
         if mtype == "LOGIN":
-            session.name = str(msg.get("name", "Player"))[:20]
+            session.name = str(msg.get("name", "Player")).strip()[:16] or "Player"
             session.room = str(msg.get("room", "rollback-main"))
             session.status = str(msg.get("status", "AVAILABLE"))
             session.lan_ip = str(msg.get("lan_ip", session.ip))
@@ -516,7 +516,7 @@ class RollbackLobbyServer:
             await self.broadcast_player_list(session.room)
 
         elif mtype == "PROFILE_UPDATE":
-            new_name = str(msg.get("name", "")).strip()[:20]
+            new_name = str(msg.get("name", "")).strip()[:16]
             if new_name:
                 session.name = new_name
             if "status" in msg:

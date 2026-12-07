@@ -1020,9 +1020,9 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
         ImGui::SameLine(280.0f);
         ImGui::Checkbox("CHALLENGE SOUND", &state.profile.challenge_sound);
 
-        char nick_buf[64];
+        char nick_buf[17];
         std::snprintf(nick_buf, sizeof(nick_buf), "%s", state.profile.nickname.c_str());
-        if (ImGui::InputText("Nickname", nick_buf, sizeof(nick_buf))) {
+        if (ImGui::InputText("Nickname (max 16)", nick_buf, sizeof(nick_buf))) {
             state.profile.nickname = nick_buf;
             for (auto& p : state.players) {
                 if (p.is_self) {
