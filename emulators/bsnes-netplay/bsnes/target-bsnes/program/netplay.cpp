@@ -1162,6 +1162,7 @@ std::atomic<int> g_hudSpectatorCount{0};
 
 auto Program::netplayDrawSpectators(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
 #ifdef _WIN32
+    if(!netplay.stats.showPlayersHud) return;
     const int cnt = g_hudSpectatorCount.load(std::memory_order_relaxed);
     if(cnt <= 0 || !output || width < 128 || height < 64) return;
 
@@ -1173,14 +1174,13 @@ auto Program::netplayDrawSpectators(uint32_t* output, uint pitchBytes, uint widt
     const uint iconH = 7;
     const uint gap = 3;
     const uint charW = 4;
-    const uint padX = 4;
-    const uint padY = 2;
+    const uint padX = 5;
+    const uint padY = 1;
     const uint textW = (uint)txt.size() * charW - 1;
     const uint boxW = padX * 2 + iconW + gap + textW;
     const uint boxH = padY * 2 + iconH;
-    const uint margin = 4;
-    const uint bx0 = (width > boxW + margin) ? (width - boxW - margin) : 0;
-    const uint by0 = (height > boxH + margin) ? (height - boxH - margin) : 0;
+    const uint bx0 = (width > boxW) ? ((width - boxW) / 2) : 0;
+    const uint by0 = (height > boxH) ? (height - boxH) : 0;
     const uint stride = pitchBytes >> 2;
 
     // Subtle dark translucent pill backdrop (~38% darken)
