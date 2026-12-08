@@ -1531,10 +1531,12 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
 }
 
 void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const ModalCallbacks& callbacks) {
-    center_next_modal(700.0f, 600.0f);
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_FirstUseEver);
     bool open = true;
     const std::string title = "Live Spectate — " + state.spectate.p1_name + " vs " + state.spectate.p2_name + "##Modal10";
-    if (ImGui::BeginPopupModal(title.c_str(), &open, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal(title.c_str(), &open, 0)) {
         ImGui::TextColored(theme.text, "%s vs %s", state.spectate.p1_name.c_str(), state.spectate.p2_name.c_str());
         ImGui::SameLine();
         ImGui::TextColored(theme.sub, "• %s", state.spectate.game.c_str());

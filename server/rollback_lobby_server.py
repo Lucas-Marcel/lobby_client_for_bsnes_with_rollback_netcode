@@ -674,7 +674,7 @@ class RollbackLobbyServer:
         elif mtype == "RELAY_PING":
             await session.send({"type": "RELAY_PONG"})
 
-    async def handle_http_request(self, first_line: str, headers: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    async def handle_http_request(self, first_line: str, headers: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
         import hashlib, os, glob
         parts = first_line.split()
         method = parts[0].upper() if parts else "GET"
@@ -685,15 +685,17 @@ class RollbackLobbyServer:
         else:
             path = raw_target
             qparams = {}
+        keep_alive = headers.get("connection", "").lower() == "keep-alive"
         updates_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updates")
         manifest_path = os.path.join(updates_dir, "update_manifest.json")
 
         async def send_http(status: str, ctype: str, body: bytes):
+            conn_hdr = "keep-alive" if keep_alive else "close"
             hdr = (
                 f"HTTP/1.1 {status}\r\n"
                 f"Content-Type: {ctype}\r\n"
                 f"Content-Length: {len(body)}\r\n"
-                f"Connection: close\r\n\r\n"
+                f"Connection: {conn_hdr}\r\n\r\n"
             ).encode("utf-8")
             writer.write(hdr + body)
             await writer.drain()
@@ -702,7 +704,7 @@ class RollbackLobbyServer:
             clen = int(headers.get("content-length", "0") or "0")
             if clen <= 0 or clen > 262144:
                 await send_http("400 Bad Request", "text/plain", b"Invalid size")
-                return
+                return False
             body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0)
             p1 = qparams.get("p1", [""])[0].strip().lower()
             w = int(qparams.get("w", ["256"])[0])
@@ -710,7 +712,7 @@ class RollbackLobbyServer:
             seq = int(qparams.get("seq", ["0"])[0])
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
-                return
+                return keep_alive
             now_ts = time.time()
             st = self.live_streams.setdefault(p1, {
                 "w": w, "h": h, "seq": 0, "frame": b"", "last_update": now_ts, "spectators": {}
@@ -721,10 +723,10 @@ class RollbackLobbyServer:
             st["frame"] = body
             st["last_update"] = now_ts
             specs = st["spectators"]
-            for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
             await send_http("200 OK", "application/json", json.dumps({"spectators": len(specs)}).encode("utf-8"))
-            return
+            return keep_alive
 
         if method == "GET" and path == "/api/spectate/status":
             p1 = qparams.get("p1", [""])[0].strip().lower()
@@ -733,11 +735,11 @@ class RollbackLobbyServer:
             cnt = 0
             if st:
                 specs = st["spectators"]
-                for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+                for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                     del specs[k]
                 cnt = len(specs)
             await send_http("200 OK", "application/json", json.dumps({"spectators": cnt}).encode("utf-8"))
-            return
+            return keep_alive
 
         if method == "GET" and path == "/api/spectate/frame":
             p1 = qparams.get("p1", [""])[0].strip().lower()
@@ -745,25 +747,25 @@ class RollbackLobbyServer:
             since = int(qparams.get("since", ["0"])[0])
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
-                return
+                return keep_alive
             now_ts = time.time()
             st = self.live_streams.setdefault(p1, {
                 "w": 0, "h": 0, "seq": 0, "frame": b"", "last_update": 0.0, "spectators": {}
             })
             specs = st["spectators"]
             specs[viewer] = now_ts
-            for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
-            if (now_ts - st.get("last_update", 0.0)) > 6.0 or not st.get("frame"):
+            if (now_ts - st.get("last_update", 0.0)) > 10.0 or not st.get("frame"):
                 await send_http("404 Not Found", "text/plain", b"Stream ended")
-                return
+                return keep_alive
             if st["seq"] == since:
                 await send_http("204 No Content", "application/octet-stream", b"")
-                return
+                return keep_alive
             frame = st["frame"]
             pkt = struct.pack("<IHHHHI", st["seq"], st["w"], st["h"], len(specs), 0, len(frame)) + frame
             await send_http("200 OK", "application/octet-stream", pkt)
-            return
+            return keep_alive
 
         if path == "/api/version":
             if os.path.isfile(manifest_path):
@@ -836,16 +838,26 @@ class RollbackLobbyServer:
                 return
             first_text = first_chunk.decode("utf-8", errors="ignore").strip()
             if (first_text.startswith("GET ") or first_text.startswith("POST ")) and " HTTP/" in first_text:
-                headers = {}
+                req_line = first_text
                 while True:
-                    hdr_line = await reader.readline()
-                    if not hdr_line or hdr_line in (b"\r\n", b"\n"):
+                    headers = {}
+                    while True:
+                        hdr_line = await asyncio.wait_for(reader.readline(), timeout=10.0)
+                        if not hdr_line or hdr_line in (b"\r\n", b"\n"):
+                            break
+                        hstr = hdr_line.decode("utf-8", errors="ignore").strip()
+                        if ":" in hstr:
+                            k, v = hstr.split(":", 1)
+                            headers[k.strip().lower()] = v.strip()
+                    keep = await self.handle_http_request(req_line, headers, reader, writer)
+                    if not keep:
                         break
-                    hstr = hdr_line.decode("utf-8", errors="ignore").strip()
-                    if ":" in hstr:
-                        k, v = hstr.split(":", 1)
-                        headers[k.strip().lower()] = v.strip()
-                await self.handle_http_request(first_text, headers, reader, writer)
+                    next_chunk = await asyncio.wait_for(reader.readline(), timeout=10.0)
+                    if not next_chunk:
+                        break
+                    req_line = next_chunk.decode("utf-8", errors="ignore").strip()
+                    if not ((req_line.startswith("GET ") or req_line.startswith("POST ")) and " HTTP/" in req_line):
+                        break
                 return
 
             if first_text:

@@ -1156,7 +1156,17 @@ struct SpectateStreamer {
         return out;
     }
 
-    static bool httpRequest(const std::string& host, const std::string& req, const uint8_t* body, size_t bodyLen, std::string& outResp) {
+    SOCKET sock = INVALID_SOCKET;
+
+    void closeSock() {
+        if(sock != INVALID_SOCKET) {
+            ::closesocket(sock);
+            sock = INVALID_SOCKET;
+        }
+    }
+
+    bool ensureSock(const std::string& host) {
+        if(sock != INVALID_SOCKET) return true;
         addrinfo hints{};
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
@@ -1167,30 +1177,65 @@ struct SpectateStreamer {
         DWORD tv = 2000;
         ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
         ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
+        int nodelay = 1;
+        ::setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay));
         if(::connect(s, res->ai_addr, (int)res->ai_addrlen) != 0) {
             freeaddrinfo(res);
             ::closesocket(s);
             return false;
         }
         freeaddrinfo(res);
-        ::send(s, req.data(), (int)req.size(), 0);
-        if(body && bodyLen > 0) {
-            size_t sent = 0;
-            while(sent < bodyLen) {
-                int n = ::send(s, (const char*)(body + sent), (int)(bodyLen - sent), 0);
-                if(n <= 0) { ::closesocket(s); return false; }
-                sent += (size_t)n;
+        sock = s;
+        return true;
+    }
+
+    bool httpRequest(const std::string& host, const std::string& req, const uint8_t* body, size_t bodyLen, std::string& outResp) {
+        for(int attempt = 0; attempt < 2; ++attempt) {
+            if(!ensureSock(host)) return false;
+            size_t rsent = 0;
+            bool ok = true;
+            while(rsent < req.size()) {
+                int n = ::send(sock, req.data() + rsent, (int)(req.size() - rsent), 0);
+                if(n <= 0) { ok = false; break; }
+                rsent += (size_t)n;
             }
+            if(ok && body && bodyLen > 0) {
+                size_t sent = 0;
+                while(sent < bodyLen) {
+                    int n = ::send(sock, (const char*)(body + sent), (int)(bodyLen - sent), 0);
+                    if(n <= 0) { ok = false; break; }
+                    sent += (size_t)n;
+                }
+            }
+            if(!ok) { closeSock(); continue; }
+
+            outResp.clear();
+            char buf[2048];
+            size_t hdrEnd = std::string::npos;
+            size_t clen = 0;
+            for(;;) {
+                int n = ::recv(sock, buf, (int)sizeof(buf), 0);
+                if(n <= 0) { ok = false; break; }
+                outResp.append(buf, (size_t)n);
+                if(hdrEnd == std::string::npos) {
+                    size_t pos = outResp.find("\r\n\r\n");
+                    if(pos != std::string::npos) {
+                        hdrEnd = pos + 4;
+                        size_t clPos = outResp.find("Content-Length:");
+                        if(clPos == std::string::npos) clPos = outResp.find("content-length:");
+                        if(clPos != std::string::npos && clPos < pos) {
+                            clen = (size_t)strtoul(outResp.c_str() + clPos + 15, nullptr, 10);
+                        }
+                    }
+                }
+                if(hdrEnd != std::string::npos && outResp.size() >= hdrEnd + clen) {
+                    break;
+                }
+            }
+            if(ok && hdrEnd != std::string::npos) return true;
+            closeSock();
         }
-        outResp.clear();
-        char buf[1024];
-        for(;;) {
-            int n = ::recv(s, buf, (int)sizeof(buf), 0);
-            if(n <= 0) break;
-            outResp.append(buf, (size_t)n);
-        }
-        ::closesocket(s);
-        return !outResp.empty();
+        return false;
     }
 
     static int parseSpectators(const std::string& resp) {
@@ -1206,14 +1251,14 @@ struct SpectateStreamer {
         std::vector<Bytef> compBuf;
         while(running.load()) {
             if(spectators.load() <= 0) {
-                std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: close\r\n\r\n";
+                std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
                 std::string resp;
                 if(httpRequest(serverHost, req, nullptr, 0, resp)) {
                     int cnt = parseSpectators(resp);
                     if(cnt >= 0) spectators.store(cnt);
                 }
                 std::unique_lock<std::mutex> lk(mtx);
-                cv.wait_for(lk, std::chrono::milliseconds(spectators.load() > 0 ? 10 : 900), [&] { return !running.load(); });
+                cv.wait_for(lk, std::chrono::milliseconds(spectators.load() > 0 ? 10 : 800), [&] { return !running.load(); });
                 continue;
             }
 
@@ -1225,7 +1270,7 @@ struct SpectateStreamer {
                 if(!running.load()) break;
                 if(!hasNewFrame) {
                     lk.unlock();
-                    std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: close\r\n\r\n";
+                    std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
                     std::string resp;
                     if(httpRequest(serverHost, req, nullptr, 0, resp)) {
                         int cnt = parseSpectators(resp);
@@ -1246,7 +1291,7 @@ struct SpectateStreamer {
             compBuf.resize(dstLen);
             if(compress2(compBuf.data(), &dstLen, (const Bytef*)localBuf.data(), srcLen, Z_BEST_SPEED) == Z_OK) {
                 std::string path = "/api/spectate/push?p1=" + p1Encoded + "&w=" + std::to_string(w) + "&h=" + std::to_string(h) + "&seq=" + std::to_string(s);
-                std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(dstLen) + "\r\nConnection: close\r\n\r\n";
+                std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(dstLen) + "\r\nConnection: keep-alive\r\n\r\n";
                 std::string resp;
                 if(httpRequest(serverHost, req, compBuf.data(), (size_t)dstLen, resp)) {
                     int cnt = parseSpectators(resp);
@@ -1254,6 +1299,7 @@ struct SpectateStreamer {
                 }
             }
         }
+        closeSock();
     }
 };
 SpectateStreamer g_spectateStreamer;
@@ -1283,7 +1329,7 @@ auto Program::netplayCaptureSpectateFrame(const uint32_t* output, uint pitchByte
 #ifdef _WIN32
     if(!output || !g_spectateStreamer.running.load() || g_spectateStreamer.spectators.load() <= 0) return;
     const uint64 nowMs = chrono::millisecond();
-    if(nowMs - g_spectateStreamer.lastCaptureMs < 45) return;
+    if(nowMs - g_spectateStreamer.lastCaptureMs < 33) return;
     g_spectateStreamer.lastCaptureMs = nowMs;
 
     const uint stepX = (width > 256) ? (width / 256) : 1;

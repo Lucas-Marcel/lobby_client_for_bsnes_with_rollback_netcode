@@ -807,6 +807,7 @@ std::string spectate_url_encode(const std::string& s) {
 }
 
 bool spectate_http_get(
+    uintptr_t& sock_handle,
     const std::string& host,
     int port,
     const std::string& path,
@@ -816,73 +817,100 @@ bool spectate_http_get(
     out_status = 0;
     out_body.clear();
 #ifdef _WIN32
-    struct addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = nullptr;
-    const std::string port_str = std::to_string(port);
-    if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
-        return false;
-    }
-
-    SOCKET s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (s == INVALID_SOCKET) {
-        freeaddrinfo(res);
-        return false;
-    }
-
-    DWORD timeout_ms = 2500;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
-
-    if (connect(s, res->ai_addr, static_cast<int>(res->ai_addrlen)) != 0) {
-        freeaddrinfo(res);
-        closesocket(s);
-        return false;
-    }
-    freeaddrinfo(res);
-
-    const std::string req =
-        "GET " + path + " HTTP/1.1\r\n"
-        "Host: " + host + ":" + port_str + "\r\n"
-        "Connection: close\r\n\r\n";
-
-    size_t sent = 0;
-    while (sent < req.size()) {
-        const int n = send(s, req.data() + sent, static_cast<int>(req.size() - sent), 0);
-        if (n <= 0) {
-            closesocket(s);
-            return false;
+    auto close_sock = [&]() {
+        if (sock_handle != static_cast<uintptr_t>(INVALID_SOCKET)) {
+            closesocket(static_cast<SOCKET>(sock_handle));
+            sock_handle = static_cast<uintptr_t>(INVALID_SOCKET);
         }
-        sent += static_cast<size_t>(n);
+    };
+    const std::string port_str = std::to_string(port);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (sock_handle == static_cast<uintptr_t>(INVALID_SOCKET)) {
+            struct addrinfo hints{};
+            hints.ai_family = AF_INET;
+            hints.ai_socktype = SOCK_STREAM;
+            struct addrinfo* res = nullptr;
+            if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+                return false;
+            }
+            SOCKET s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+            if (s == INVALID_SOCKET) {
+                freeaddrinfo(res);
+                return false;
+            }
+            DWORD timeout_ms = 2500;
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+            int nodelay = 1;
+            setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+            if (connect(s, res->ai_addr, static_cast<int>(res->ai_addrlen)) != 0) {
+                freeaddrinfo(res);
+                closesocket(s);
+                return false;
+            }
+            freeaddrinfo(res);
+            sock_handle = static_cast<uintptr_t>(s);
+        }
+
+        SOCKET s = static_cast<SOCKET>(sock_handle);
+        const std::string req =
+            "GET " + path + " HTTP/1.1\r\n"
+            "Host: " + host + ":" + port_str + "\r\n"
+            "Connection: keep-alive\r\n\r\n";
+
+        size_t sent = 0;
+        bool ok = true;
+        while (sent < req.size()) {
+            const int n = send(s, req.data() + sent, static_cast<int>(req.size() - sent), 0);
+            if (n <= 0) { ok = false; break; }
+            sent += static_cast<size_t>(n);
+        }
+        if (!ok) { close_sock(); continue; }
+
+        std::vector<uint8_t> raw;
+        raw.reserve(65536);
+        char buf[8192];
+        size_t body_offset = std::string::npos;
+        size_t content_len = 0;
+        const char* hdr_end_seq = "\r\n\r\n";
+
+        for (;;) {
+            const int n = recv(s, buf, sizeof(buf), 0);
+            if (n <= 0) { ok = false; break; }
+            raw.insert(raw.end(), reinterpret_cast<uint8_t*>(buf), reinterpret_cast<uint8_t*>(buf) + n);
+            if (body_offset == std::string::npos) {
+                auto it = std::search(raw.begin(), raw.end(), hdr_end_seq, hdr_end_seq + 4);
+                if (it != raw.end()) {
+                    body_offset = static_cast<size_t>(it - raw.begin()) + 4;
+                    const std::string hdr(raw.begin(), it);
+                    const size_t sp1 = hdr.find(' ');
+                    if (sp1 == std::string::npos) { ok = false; break; }
+                    out_status = std::atoi(hdr.c_str() + sp1 + 1);
+                    size_t cl_pos = hdr.find("Content-Length:");
+                    if (cl_pos == std::string::npos) cl_pos = hdr.find("content-length:");
+                    if (cl_pos != std::string::npos) {
+                        content_len = static_cast<size_t>(std::strtoull(hdr.c_str() + cl_pos + 15, nullptr, 10));
+                    }
+                }
+            }
+            if (body_offset != std::string::npos && raw.size() >= body_offset + content_len) {
+                break;
+            }
+        }
+        if (ok && body_offset != std::string::npos) {
+            if (content_len > 0) {
+                out_body.assign(
+                    raw.begin() + static_cast<ptrdiff_t>(body_offset),
+                    raw.begin() + static_cast<ptrdiff_t>(body_offset + content_len)
+                );
+            }
+            return true;
+        }
+        close_sock();
     }
-
-    std::vector<uint8_t> raw;
-    raw.reserve(65536);
-    char buf[8192];
-    for (;;) {
-        const int n = recv(s, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        raw.insert(raw.end(), reinterpret_cast<uint8_t*>(buf), reinterpret_cast<uint8_t*>(buf) + n);
-    }
-    closesocket(s);
-
-    const char* hdr_end_seq = "\r\n\r\n";
-    auto it = std::search(raw.begin(), raw.end(), hdr_end_seq, hdr_end_seq + 4);
-    if (it == raw.end()) return false;
-
-    const std::string hdr(raw.begin(), it);
-    const size_t sp1 = hdr.find(' ');
-    if (sp1 == std::string::npos) return false;
-    out_status = std::atoi(hdr.c_str() + sp1 + 1);
-
-    const size_t body_offset = static_cast<size_t>(it - raw.begin()) + 4;
-    if (body_offset < raw.size()) {
-        out_body.assign(raw.begin() + static_cast<ptrdiff_t>(body_offset), raw.end());
-    }
-    return true;
+    return false;
 #else
-    (void)host; (void)port; (void)path;
+    (void)sock_handle; (void)host; (void)port; (void)path;
     return false;
 #endif
 }
@@ -930,6 +958,7 @@ void Application::start_spectate(const ui::LiveMatch& match) {
         uint32_t seq = 0;
         std::vector<uint8_t> body;
         std::vector<uint16_t> rgb565;
+        uintptr_t sock_handle = static_cast<uintptr_t>(~uintptr_t(0));
 
         while (!g_spectate.stop_requested.load()) {
             const std::string path =
@@ -938,7 +967,7 @@ void Application::start_spectate(const ui::LiveMatch& match) {
                 "&since=" + std::to_string(seq);
 
             int status_code = 0;
-            if (!spectate_http_get(host, 7078, path, status_code, body)) {
+            if (!spectate_http_get(sock_handle, host, 7078, path, status_code, body)) {
                 {
                     std::lock_guard<std::mutex> lock(g_spectate.mtx);
                     g_spectate.status = "Reconnecting to stream...";
@@ -990,9 +1019,9 @@ void Application::start_spectate(const ui::LiveMatch& match) {
                         seq = new_seq;
                     }
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(35));
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
             } else if (status_code == 204) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(45));
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
             } else if (status_code == 404) {
                 {
                     std::lock_guard<std::mutex> lock(g_spectate.mtx);
@@ -1009,6 +1038,11 @@ void Application::start_spectate(const ui::LiveMatch& match) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(350));
             }
         }
+#ifdef _WIN32
+        if (sock_handle != static_cast<uintptr_t>(~uintptr_t(0))) {
+            closesocket(static_cast<SOCKET>(sock_handle));
+        }
+#endif
     });
 }
 
