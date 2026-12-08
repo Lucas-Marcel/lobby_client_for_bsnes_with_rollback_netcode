@@ -865,8 +865,17 @@ void render_lobby_dashboard(
                         } else {
                             std::string join_err;
                             const auto* bsnes_cfg = registry.find_by_id("bsnes");
-                            const bool join_rom_ok = bsnes_cfg && registry.is_rom_compatible(*bsnes_cfg, host.game, &join_err);
-                            if (!bsnes_cfg) join_err = "bsnes emulator is not configured.";
+                            bool self_playing = false;
+                            for (const auto& sp : state.players) {
+                                if (sp.is_self && sp.status == PlayerStatus::Playing) {
+                                    self_playing = true;
+                                    break;
+                                }
+                            }
+                            const bool self_busy = state.match_room.active || state.is_hosting || self_playing;
+                            const bool join_rom_ok = !self_busy && bsnes_cfg && registry.is_rom_compatible(*bsnes_cfg, host.game, &join_err);
+                            if (self_busy) join_err = "Finish your current match or leave your room first.";
+                            else if (!bsnes_cfg) join_err = "bsnes emulator is not configured.";
 
                             ImGui::SetCursorPos(ImVec2(right_x, (card_h - join_h) * 0.5f));
                             if (!join_rom_ok) ImGui::BeginDisabled();
