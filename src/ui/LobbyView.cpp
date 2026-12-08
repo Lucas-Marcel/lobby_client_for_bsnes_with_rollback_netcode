@@ -942,6 +942,7 @@ void render_lobby_dashboard(
                         ImGui::PushID("##RoomDelayStep");
                         if (ImGui::InvisibleButton("##dec", ImVec2(btn_w, sh)) && state.match_room.delay_frames > 0) {
                             state.match_room.delay_frames--;
+                            if (callbacks.on_room_delay_changed) callbacks.on_room_delay_changed(state.match_room.delay_frames);
                         }
                         const bool dec_hov = ImGui::IsItemHovered();
                         if (dec_hov) {
@@ -960,6 +961,7 @@ void render_lobby_dashboard(
                         ImGui::SameLine(0.0f, sw - btn_w * 2.0f);
                         if (ImGui::InvisibleButton("##inc", ImVec2(btn_w, sh)) && state.match_room.delay_frames < 7) {
                             state.match_room.delay_frames++;
+                            if (callbacks.on_room_delay_changed) callbacks.on_room_delay_changed(state.match_room.delay_frames);
                         }
                         const bool inc_hov = ImGui::IsItemHovered();
                         if (inc_hov) {

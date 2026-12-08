@@ -83,6 +83,7 @@ class ClientSession:
         self.hosting_mode = "P2P"
 
         self.room_partner_id = ""
+        self.room_host_id = ""
         self.room_game = ""
         self.room_emulator = "bsnes"
         self.room_delay = 0
@@ -348,6 +349,8 @@ class RollbackLobbyServer:
         host_sess.hosting_game = ""
         host_sess.room_partner_id = ""
         join_sess.room_partner_id = ""
+        host_sess.room_host_id = ""
+        join_sess.room_host_id = ""
         host_sess.status = "PLAYING"
         join_sess.status = "PLAYING"
         host_sess.opponent_id = join_sess.client_id
@@ -589,6 +592,8 @@ class RollbackLobbyServer:
                 return
             host.room_partner_id = session.client_id
             session.room_partner_id = host.client_id
+            host.room_host_id = host.client_id
+            session.room_host_id = host.client_id
             host.room_game = host.hosting_game
             host.room_emulator = host.hosting_emulator
             host.room_delay = host.hosting_delay
@@ -617,16 +622,34 @@ class RollbackLobbyServer:
                 if partner:
                     await partner.send(payload)
 
+        elif mtype == "ROOM_DELAY":
+            try:
+                delay_val = max(0, min(8, int(msg.get("delay", session.room_delay))))
+            except Exception:
+                delay_val = session.room_delay
+            session.room_delay = delay_val
+            session.hosting_delay = delay_val
+            partner = self.clients.get(session.room_partner_id)
+            if partner:
+                partner.room_delay = delay_val
+                await partner.send({"type": "ROOM_DELAY", "delay": delay_val})
+
         elif mtype == "ROOM_LEAVE":
-            was_host = bool(session.hosting_game)
+            was_host = (session.room_host_id == session.client_id) or bool(session.hosting_game)
             session.hosting_game = ""
             partner = self.clients.get(session.room_partner_id)
             session.room_partner_id = ""
+            session.room_host_id = ""
             if partner:
                 partner.room_partner_id = ""
-                if was_host or not partner.hosting_game:
+                if was_host:
+                    partner.room_host_id = ""
                     await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} left the match room."})
                 else:
+                    partner.hosting_game = partner.room_game
+                    partner.hosting_emulator = partner.room_emulator
+                    partner.hosting_delay = partner.room_delay
+                    partner.hosting_mode = partner.room_mode
                     await partner.send({
                         "type": "ROOM_JOINED",
                         "host_id": partner.client_id,
@@ -978,7 +1001,25 @@ class RollbackLobbyServer:
             if session.room_partner_id and session.room_partner_id in self.clients:
                 partner = self.clients[session.room_partner_id]
                 partner.room_partner_id = ""
-                await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} disconnected."})
+                if session.room_host_id == session.client_id:
+                    partner.room_host_id = ""
+                    await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} disconnected."})
+                else:
+                    partner.hosting_game = partner.room_game
+                    partner.hosting_emulator = partner.room_emulator
+                    partner.hosting_delay = partner.room_delay
+                    partner.hosting_mode = partner.room_mode
+                    await partner.send({
+                        "type": "ROOM_JOINED",
+                        "host_id": partner.client_id,
+                        "host_name": partner.name,
+                        "guest_id": "",
+                        "guest_name": "",
+                        "game": partner.room_game,
+                        "mode": partner.room_mode,
+                        "delay": partner.room_delay,
+                    })
+                    await partner.send({"type": "ROOM_CHAT", "sender": "System", "text": f"{session.name} disconnected."})
             self.remove_matches_for_client(cid)
             await self.broadcast_open_hosts(session.room)
             await self.broadcast_live_matches(session.room)

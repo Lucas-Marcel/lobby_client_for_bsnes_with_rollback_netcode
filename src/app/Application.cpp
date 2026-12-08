@@ -586,6 +586,11 @@ void Application::render() {
         m_lobby.hosted_game.clear();
         push_system_chat("Left match room.");
     };
+    lobby_cb.on_room_delay_changed = [this](int delay_frames) {
+        if (m_lobby_client.is_connected()) {
+            m_lobby_client.send_room_delay(delay_frames);
+        }
+    };
     lobby_cb.on_trigger_incoming_challenge = [this]() {
         m_lobby.incoming_challenge = ui::IncomingChallenge{
             "SubZero_BR", "MAME", "umk3", "FT3", "P2P", 2
