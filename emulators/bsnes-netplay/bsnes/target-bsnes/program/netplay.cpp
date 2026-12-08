@@ -362,6 +362,10 @@ auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {
 #endif
     if(netplay.chat.typing) return;
 #ifdef _WIN32
+    if((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0) {
+        netplay.chat.blockUntilCloseKeyUp = true;
+        return;
+    }
     if(netplay.chat.blockUntilCloseKeyUp) {
         const bool retDown = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
         const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
@@ -780,14 +784,14 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
     const uint by0 = (height > boxH + pad) ? (height - boxH - pad) : 0;
     const uint stride = pitchBytes >> 2;
 
-    // Semi-transparent backdrop (~38% darken)
+    // Semi-transparent backdrop (50% darken while typing, ~38% darken after sent)
     for(uint y = by0; y < min(height, by0 + boxH); ++y) {
         uint32_t* row = output + y * stride;
         for(uint x = bx0; x < min(width, bx0 + boxW); ++x) {
             uint32_t p = row[x];
-            uint32_t r = (((p >> 16) & 255) * 5) >> 3;
-            uint32_t g = (((p >>  8) & 255) * 5) >> 3;
-            uint32_t b = (((p >>  0) & 255) * 5) >> 3;
+            uint32_t r = netplay.chat.typing ? (((p >> 16) & 255) >> 1) : ((((p >> 16) & 255) * 5) >> 3);
+            uint32_t g = netplay.chat.typing ? (((p >>  8) & 255) >> 1) : ((((p >>  8) & 255) * 5) >> 3);
+            uint32_t b = netplay.chat.typing ? (((p >>  0) & 255) >> 1) : ((((p >>  0) & 255) * 5) >> 3);
             row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
@@ -804,7 +808,7 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         const uint maxX = bx0 + boxW;
         const bool isPrompt = netplay.chat.typing && (li + 1 == (uint)lines.size());
         if(isPrompt) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB438BDF8u, txt, false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, txt, true);
         } else if(txt.beginsWith(p1Prefix)) {
             osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB4FF3C3Cu, p1Name, false);
             osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xB4F1F5F9u, txt.slice(p1Name.size()), false);

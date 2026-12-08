@@ -114,6 +114,7 @@ auto Program::main() -> void {
     const bool enterDown = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
     const bool altEnterNow = altDown && enterDown;
     if(altEnterNow && !altEnterPrev) {
+      netplay.chat.blockUntilCloseKeyUp = true;
       toggleVideoFullScreen();
     }
     altEnterPrev = altEnterNow;

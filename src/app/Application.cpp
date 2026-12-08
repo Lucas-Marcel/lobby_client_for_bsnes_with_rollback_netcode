@@ -16,7 +16,10 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <iostream>
+
+#include <nlohmann/json.hpp>
 
 #include "core/AppVersion.hpp"
 #include "ui/LobbyView.hpp"
@@ -63,6 +66,64 @@ std::string current_hhmm() {
     char buf[8];
     std::snprintf(buf, sizeof(buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
     return buf;
+}
+
+std::filesystem::path profile_json_path() {
+#ifdef _WIN32
+    if (const char* appdata = std::getenv("APPDATA")) {
+        return std::filesystem::path(appdata) / "RollbackClient" / "profile.json";
+    }
+#endif
+    return std::filesystem::path("profile.json");
+}
+
+void load_persisted_profile(ui::LobbyState& lobby) {
+    std::ifstream ifs(profile_json_path());
+    if (!ifs.is_open()) return;
+    try {
+        nlohmann::json j;
+        ifs >> j;
+        if (!j.is_object()) return;
+        const std::string nick = j.value("nickname", "");
+        if (!nick.empty()) {
+            lobby.profile.nickname = nick.substr(0, 16);
+            for (auto& p : lobby.players) {
+                if (p.is_self) {
+                    p.name = lobby.profile.nickname;
+                    break;
+                }
+            }
+        }
+        lobby.profile.theme_idx = std::clamp(j.value("theme_idx", lobby.profile.theme_idx), 0, 5);
+        lobby.profile.avatar_idx = j.value("avatar_idx", lobby.profile.avatar_idx);
+        lobby.profile.available = j.value("available", lobby.profile.available);
+        lobby.profile.challenge_sound = j.value("challenge_sound", lobby.profile.challenge_sound);
+        lobby.profile.default_delay = std::clamp(j.value("default_delay", lobby.profile.default_delay), 0, 8);
+    } catch (...) {
+    }
+}
+
+void save_persisted_profile(const ui::UserProfile& profile) {
+    try {
+        const auto p = profile_json_path();
+        std::error_code ec;
+        if (p.has_parent_path()) {
+            std::filesystem::create_directories(p.parent_path(), ec);
+        }
+        nlohmann::json j = {
+            {"nickname", profile.nickname},
+            {"theme_idx", profile.theme_idx},
+            {"avatar_idx", profile.avatar_idx},
+            {"available", profile.available},
+            {"challenge_sound", profile.challenge_sound},
+            {"default_delay", profile.default_delay}
+        };
+        std::ofstream ofs(p, std::ios::trunc);
+        if (ofs.is_open()) {
+            ofs << j.dump(2) << '\n';
+        }
+    } catch (...) {
+    }
 }
 
 } // namespace
@@ -155,6 +216,7 @@ bool Application::init(const std::string& title, int width, int height) {
         io.FontGlobalScale = 1.6f;
     }
 
+    load_persisted_profile(m_lobby);
     ui::apply_imgui_theme(ui::get_theme(m_lobby.profile.theme_idx));
 
     ImGui_ImplSDL2_InitForSDLRenderer(m_window, m_renderer);
@@ -533,10 +595,12 @@ void Application::render() {
     };
 
     ui::ModalCallbacks modal_cb;
-    modal_cb.on_theme_changed = [](int theme_idx) {
+    modal_cb.on_theme_changed = [this](int theme_idx) {
         ui::apply_imgui_theme(ui::get_theme(theme_idx));
+        save_persisted_profile(m_lobby.profile);
     };
     modal_cb.on_profile_saved = [this]() {
+        save_persisted_profile(m_lobby.profile);
         m_lobby_client.send_profile_update(m_lobby);
     };
     modal_cb.on_exit_app = [this]() {
