@@ -166,7 +166,9 @@ auto Program::main() -> void {
   mute &= ~Mute::Modal;
 
   inputManager.poll();
-  inputManager.pollHotkeys();
+  if(!netplay.chat.typing) {
+    inputManager.pollHotkeys();
+  }
 
   static bool previouslyInactive = true;
   bool currentlyInactive = inactive();

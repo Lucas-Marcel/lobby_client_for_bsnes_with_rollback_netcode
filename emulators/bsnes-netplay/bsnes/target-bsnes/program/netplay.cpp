@@ -850,8 +850,9 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint lineH = 7;
     const uint charW = 4;
     const uint padX = 4;
+    const uint topPad = 1;
     const uint stride = pitchBytes >> 2;
-    const uint32_t discreteCol = 0x9CA7F3D0u; // ~61% opacity soft mint
+    const uint32_t discreteCol = 0x78A7F3D0u; // ~47% opacity (matches players HUD)
 
     if(netplay.stats.hudMode == 0) {
         const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
@@ -863,7 +864,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         for(uint i = 0; i < 3; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
-            const uint y = padX + i * lineH;
+            const uint y = topPad + i * lineH;
             osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
         }
     } else {
@@ -880,7 +881,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         for(uint i = 0; i < 7; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
-            const uint y = padX + i * lineH;
+            const uint y = topPad + i * lineH;
             osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
         }
     }
@@ -1064,26 +1065,26 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
 
     const uint halfSpan = max(cx - p1X, (p2X + w2) - cx);
     const uint padX = 5;
-    const uint padY = 2;
+    const uint padY = 1;
     const uint barX0 = (cx > halfSpan + padX) ? (cx - halfSpan - padX) : 0;
     const uint barX1 = min(width, cx + halfSpan + padX);
-    const uint barY0 = 3;
+    const uint barY0 = 0;
     const uint barY1 = min(height, barY0 + 5 + padY * 2);
 
-    // Subtle translucent backdrop bar (~38% darken)
+    // Subtle translucent backdrop bar (~25% darken)
     for(uint py = barY0; py < barY1; ++py) {
         uint32_t* row = output + py * stride;
         for(uint px = barX0; px < barX1; ++px) {
             uint32_t p = row[px];
-            uint32_t r = (((p >> 16) & 255) * 5) >> 3;
-            uint32_t g = (((p >>  8) & 255) * 5) >> 3;
-            uint32_t b = (((p >>  0) & 255) * 5) >> 3;
+            uint32_t r = (((p >> 16) & 255) * 3) >> 2;
+            uint32_t g = (((p >>  8) & 255) * 3) >> 2;
+            uint32_t b = (((p >>  0) & 255) * 3) >> 2;
             row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
 
     const uint textY = barY0 + padY;
-    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x94FF3C3Cu, p1, true);   // P1 Crimson Red (~58% opacity)
-    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x9422C55Eu, vs, true);   // VS Green (~58% opacity)
-    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x9438BDF8u, p2, true);   // P2 Cyan (~58% opacity)
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x78FF3C3Cu, p1, true);   // P1 Crimson Red (~47% opacity)
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x7822C55Eu, vs, true);   // VS Green (~47% opacity)
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x7838BDF8u, p2, true);   // P2 Cyan (~47% opacity)
 }
