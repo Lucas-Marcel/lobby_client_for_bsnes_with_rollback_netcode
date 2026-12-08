@@ -13,7 +13,9 @@ import json
 import logging
 import os
 import socket
+import struct
 import time
+import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -214,6 +216,7 @@ class RollbackLobbyServer:
         self.clients: Dict[str, ClientSession] = {}
         self.rooms: Dict[str, Set[str]] = {}
         self.relays: Dict[str, dict] = {}
+        self.live_streams: Dict[str, dict] = {}
         self.active_matches: List[dict] = []
         self.endpoint_to_match: Dict[Tuple[str, int], Tuple[dict, str]] = {}
         self.public_ip = detect_public_ip()
@@ -671,10 +674,17 @@ class RollbackLobbyServer:
         elif mtype == "RELAY_PING":
             await session.send({"type": "RELAY_PONG"})
 
-    async def handle_http_request(self, first_line: str, writer: asyncio.StreamWriter):
+    async def handle_http_request(self, first_line: str, headers: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         import hashlib, os, glob
         parts = first_line.split()
-        path = parts[1] if len(parts) >= 2 else "/"
+        method = parts[0].upper() if parts else "GET"
+        raw_target = parts[1] if len(parts) >= 2 else "/"
+        if "?" in raw_target:
+            path, qs_raw = raw_target.split("?", 1)
+            qparams = urllib.parse.parse_qs(qs_raw)
+        else:
+            path = raw_target
+            qparams = {}
         updates_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updates")
         manifest_path = os.path.join(updates_dir, "update_manifest.json")
 
@@ -687,6 +697,68 @@ class RollbackLobbyServer:
             ).encode("utf-8")
             writer.write(hdr + body)
             await writer.drain()
+
+        if method == "POST" and path == "/api/spectate/push":
+            clen = int(headers.get("content-length", "0") or "0")
+            if clen <= 0 or clen > 262144:
+                await send_http("400 Bad Request", "text/plain", b"Invalid size")
+                return
+            body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0)
+            p1 = qparams.get("p1", [""])[0].strip().lower()
+            w = int(qparams.get("w", ["256"])[0])
+            h = int(qparams.get("h", ["224"])[0])
+            seq = int(qparams.get("seq", ["0"])[0])
+            if not p1:
+                await send_http("400 Bad Request", "text/plain", b"Missing p1")
+                return
+            now_ts = time.time()
+            st = self.live_streams.setdefault(p1, {
+                "w": w, "h": h, "seq": 0, "frame": b"", "last_update": now_ts, "spectators": {}
+            })
+            st["w"] = w
+            st["h"] = h
+            st["seq"] = seq
+            st["frame"] = body
+            st["last_update"] = now_ts
+            specs = st["spectators"]
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+                del specs[k]
+            await send_http("200 OK", "application/json", json.dumps({"spectators": len(specs)}).encode("utf-8"))
+            return
+
+        if method == "GET" and path == "/api/spectate/status":
+            p1 = qparams.get("p1", [""])[0].strip().lower()
+            now_ts = time.time()
+            st = self.live_streams.get(p1)
+            cnt = 0
+            if st:
+                specs = st["spectators"]
+                for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+                    del specs[k]
+                cnt = len(specs)
+            await send_http("200 OK", "application/json", json.dumps({"spectators": cnt}).encode("utf-8"))
+            return
+
+        if method == "GET" and path == "/api/spectate/frame":
+            p1 = qparams.get("p1", [""])[0].strip().lower()
+            viewer = qparams.get("viewer", ["anon"])[0].strip()[:32] or "anon"
+            since = int(qparams.get("since", ["0"])[0])
+            now_ts = time.time()
+            st = self.live_streams.get(p1)
+            if not st or (now_ts - st.get("last_update", 0.0)) > 6.0 or not st.get("frame"):
+                await send_http("404 Not Found", "text/plain", b"Stream ended")
+                return
+            specs = st["spectators"]
+            specs[viewer] = now_ts
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
+                del specs[k]
+            if st["seq"] == since:
+                await send_http("204 No Content", "application/octet-stream", b"")
+                return
+            frame = st["frame"]
+            pkt = struct.pack("<IHHHHI", st["seq"], st["w"], st["h"], len(specs), 0, len(frame)) + frame
+            await send_http("200 OK", "application/octet-stream", pkt)
+            return
 
         if path == "/api/version":
             if os.path.isfile(manifest_path):
@@ -758,12 +830,17 @@ class RollbackLobbyServer:
             if not first_chunk:
                 return
             first_text = first_chunk.decode("utf-8", errors="ignore").strip()
-            if first_text.startswith("GET ") and " HTTP/" in first_text:
+            if (first_text.startswith("GET ") or first_text.startswith("POST ")) and " HTTP/" in first_text:
+                headers = {}
                 while True:
                     hdr_line = await reader.readline()
                     if not hdr_line or hdr_line in (b"\r\n", b"\n"):
                         break
-                await self.handle_http_request(first_text, writer)
+                    hstr = hdr_line.decode("utf-8", errors="ignore").strip()
+                    if ":" in hstr:
+                        k, v = hstr.split(":", 1)
+                        headers[k.strip().lower()] = v.strip()
+                await self.handle_http_request(first_text, headers, reader, writer)
                 return
 
             if first_text:
@@ -824,6 +901,8 @@ class RollbackLobbyServer:
                     stale.append(m)
             for m in stale:
                 self.remove_matches_for_client(m["p1_id"])
+            for k in [k for k, st in self.live_streams.items() if (now - st.get("last_update", 0.0)) > 15.0]:
+                del self.live_streams[k]
 
     async def stun_poll_loop(self):
         cid_buf = ctypes.create_string_buffer(64)

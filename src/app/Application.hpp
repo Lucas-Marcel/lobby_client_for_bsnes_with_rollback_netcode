@@ -40,6 +40,9 @@ private:
     void open_chat_bridge(int local_port);
     void close_chat_bridge();
     void poll_chat_bridge();
+    void start_spectate(const ui::LiveMatch& match);
+    void stop_spectate();
+    void poll_spectate();
 
     uintptr_t m_chat_bridge_sock = ~static_cast<uintptr_t>(0);
     int m_chat_bsnes_port = 7020;

@@ -59,7 +59,7 @@ target_link_libraries(rollback_client
 )
 
 if(WIN32)
-    target_link_libraries(rollback_client PRIVATE ws2_32 winhttp)
+    target_link_libraries(rollback_client PRIVATE ws2_32 winhttp z)
 endif()
 
 if(MSVC)

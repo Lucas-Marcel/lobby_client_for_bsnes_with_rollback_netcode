@@ -211,6 +211,7 @@ struct Program : Lock, Emulator::Platform {
   auto netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto netplayCaptureSpectateFrame(const uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   uint64 volumeOsdTimeMs = 0;
 
@@ -332,6 +333,7 @@ public:
   string netplayP2Name = "PLAYER 2";
   uint netplayFormat = 0;
   string netplayConnMode = "P2P";
+  string netplayServerHost;
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;
   bool stressTestEnabled = false;

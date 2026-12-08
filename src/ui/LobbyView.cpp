@@ -1022,6 +1022,10 @@ void render_lobby_dashboard(
                 const ImVec2 mp0 = ImGui::GetCursorScreenPos();
                 ImGui::InvisibleButton("##match_row", ImVec2(mw, mh));
                 const bool mhov = ImGui::IsItemHovered();
+                const bool mclick = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+                if (mclick && callbacks.on_watch_match) {
+                    callbacks.on_watch_match(match);
+                }
                 pdl->AddRectFilled(mp0, ImVec2(mp0.x + mw, mp0.y + mh),
                     mhov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 8.0f);
                 pdl->AddRect(mp0, ImVec2(mp0.x + mw, mp0.y + mh),
@@ -1034,7 +1038,7 @@ void render_lobby_dashboard(
                     ImGui::EndPopup();
                 }
                 if (mhov) {
-                    ImGui::SetTooltip("Right-click to WATCH match");
+                    ImGui::SetTooltip("Click to WATCH live match");
                 }
 
                 const ImVec2 flag_sz(20.0f, 13.0f);

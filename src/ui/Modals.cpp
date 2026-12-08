@@ -1530,6 +1530,59 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
     }
 }
 
+void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const ModalCallbacks& callbacks) {
+    center_next_modal(700.0f, 600.0f);
+    bool open = true;
+    const std::string title = "Live Spectate — " + state.spectate.p1_name + " vs " + state.spectate.p2_name + "##Modal10";
+    if (ImGui::BeginPopupModal(title.c_str(), &open, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextColored(theme.text, "%s vs %s", state.spectate.p1_name.c_str(), state.spectate.p2_name.c_str());
+        ImGui::SameLine();
+        ImGui::TextColored(theme.sub, "• %s", state.spectate.game.c_str());
+        const std::string spec_txt = "Watching: " + std::to_string(state.spectate.spectator_count);
+        const float sw = ImGui::CalcTextSize(spec_txt.c_str()).x;
+        ImGui::SameLine(std::max(10.0f, ImGui::GetWindowWidth() - sw - 20.0f));
+        ImGui::TextColored(theme.accent, "%s", spec_txt.c_str());
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float avail_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - 46.0f);
+        if (state.spectate.texture && state.spectate.width > 0 && state.spectate.height > 0) {
+            const float aspect = 4.0f / 3.0f;
+            float dw = avail_w;
+            float dh = dw / aspect;
+            if (dh > avail_h) {
+                dh = avail_h;
+                dw = dh * aspect;
+            }
+            const float pad_x = std::max(0.0f, (avail_w - dw) * 0.5f);
+            const float pad_y = std::max(0.0f, (avail_h - dh) * 0.5f);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pad_x);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + pad_y);
+            ImGui::Image(reinterpret_cast<ImTextureID>(state.spectate.texture), ImVec2(dw, dh));
+        } else {
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + avail_h * 0.45f);
+            const float tw = ImGui::CalcTextSize(state.spectate.status.c_str()).x;
+            ImGui::SetCursorPosX(std::max(10.0f, (ImGui::GetWindowWidth() - tw) * 0.5f));
+            ImGui::TextColored(theme.sub, "%s", state.spectate.status.c_str());
+        }
+
+        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 14.0f);
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (ImGui::Button("Close", ImVec2(120.0f, 30.0f))) {
+            if (callbacks.on_close_spectate) callbacks.on_close_spectate();
+            state.active_modal = ModalType::None;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (!open) {
+        if (callbacks.on_close_spectate) callbacks.on_close_spectate();
+        state.active_modal = ModalType::None;
+    }
+}
+
 } // namespace
 
 void render_active_modal(
@@ -1579,6 +1632,12 @@ void render_active_modal(
             ImGui::OpenPopup("Host Match Configuration##Modal9");
             render_host_match_modal(state, atlas, theme, callbacks);
             break;
+        case ModalType::LiveSpectate: {
+            const std::string title = "Live Spectate — " + state.spectate.p1_name + " vs " + state.spectate.p2_name + "##Modal10";
+            ImGui::OpenPopup(title.c_str());
+            render_spectate_modal(state, theme, callbacks);
+            break;
+        }
     }
 }
 

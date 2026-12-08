@@ -26,6 +26,7 @@ struct NetplayLaunchParams {
     int delay_frames = 2;
     int format = 0;
     std::string mode;
+    std::string server_host;
     std::string p1_name;
     std::string p2_name;
 };

@@ -24,7 +24,8 @@ enum class ModalType {
     AutoUpdater,        // Modal 6
     ReplaysBrowser,     // Modal 7
     PlayOffline,        // Modal 8: Emulator + ROM offline launcher
-    HostMatch           // Modal 9: Host match configuration
+    HostMatch,          // Modal 9: Host match configuration
+    LiveSpectate        // Modal 10: Live match spectator viewer
 };
 
 struct PlayerInfo {
@@ -152,6 +153,17 @@ struct LobbyState {
     ChallengeDraft challenge_draft;
     HostDraft host_draft;
     IncomingChallenge incoming_challenge;
+
+    struct SpectateState {
+        std::string p1_name;
+        std::string p2_name;
+        std::string game;
+        int spectator_count = 0;
+        int width = 0;
+        int height = 0;
+        void* texture = nullptr; // SDL_Texture*
+        std::string status = "Connecting to live stream...";
+    } spectate;
 
     std::vector<PlayerInfo> players;
     std::vector<ChatMessage> chat_messages;

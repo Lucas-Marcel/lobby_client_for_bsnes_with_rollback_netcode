@@ -1,6 +1,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <zlib.h>
+#include <atomic>
+#include <vector>
 #endif
 
 auto Program::netplayMode(Netplay::Mode mode) -> void {
@@ -126,6 +129,15 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
     netplay.chat.messages.append({"F2=Stats Detail", hintStartMs, 20000});
 
 #ifdef _WIN32
+    if(local == 0 && netplayServerHost) {
+        extern auto spectateStreamerStart(const string& host, const string& p1Name) -> void;
+        spectateStreamerStart(netplayServerHost, netplayP1Name ? netplayP1Name : string{"PLAYER 1"});
+    }
+#endif
+
+#ifdef _WIN32
+    extern auto spectateStreamerStop() -> void;
+    spectateStreamerStop();
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
         netplay.chat.sock = ~uintptr_t(0);
@@ -175,6 +187,8 @@ auto Program::netplayStop() -> void {
     netplay.chat.messages.reset();
     netplay.stats = {};
 #ifdef _WIN32
+    extern auto spectateStreamerStop() -> void;
+    spectateStreamerStop();
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
         netplay.chat.sock = ~uintptr_t(0);
@@ -1110,4 +1124,195 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
     osdDrawText3x5(output, stride, width, height, p1X, textY, 0x88FF3C3Cu, p1, false);   // P1 Crimson Red (~53% opacity)
     osdDrawText3x5(output, stride, width, height, vsX, textY, 0x8822C55Eu, vs, false);   // VS Green (~53% opacity)
     osdDrawText3x5(output, stride, width, height, p2X, textY, 0x8838BDF8u, p2, false);   // P2 Cyan (~53% opacity)
+}
+
+#ifdef _WIN32
+namespace {
+struct SpectateStreamer {
+    std::atomic<bool> running{false};
+    std::atomic<int> spectators{0};
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::thread worker;
+    std::vector<uint16_t> rgb565;
+    uint width = 0;
+    uint height = 0;
+    uint32_t seq = 0;
+    uint64 lastCaptureMs = 0;
+    bool hasNewFrame = false;
+    std::string serverHost;
+    std::string p1Encoded;
+
+    static std::string urlEncode(const char* s) {
+        std::string out;
+        for(; *s; ++s) {
+            unsigned char c = (unsigned char)*s;
+            if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+                out.push_back((char)c);
+            } else {
+                char buf[4];
+                snprintf(buf, sizeof(buf), "%%%02X", c);
+                out.append(buf);
+            }
+        }
+        return out;
+    }
+
+    static bool httpRequest(const std::string& host, const std::string& req, const uint8_t* body, size_t bodyLen, std::string& outResp) {
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        if(getaddrinfo(host.c_str(), "7078", &hints, &res) != 0 || !res) return false;
+        SOCKET s = ::socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+        if(s == INVALID_SOCKET) { freeaddrinfo(res); return false; }
+        DWORD tv = 2000;
+        ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+        ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
+        if(::connect(s, res->ai_addr, (int)res->ai_addrlen) != 0) {
+            freeaddrinfo(res);
+            ::closesocket(s);
+            return false;
+        }
+        freeaddrinfo(res);
+        ::send(s, req.data(), (int)req.size(), 0);
+        if(body && bodyLen > 0) {
+            size_t sent = 0;
+            while(sent < bodyLen) {
+                int n = ::send(s, (const char*)(body + sent), (int)(bodyLen - sent), 0);
+                if(n <= 0) { ::closesocket(s); return false; }
+                sent += (size_t)n;
+            }
+        }
+        outResp.clear();
+        char buf[1024];
+        for(;;) {
+            int n = ::recv(s, buf, (int)sizeof(buf), 0);
+            if(n <= 0) break;
+            outResp.append(buf, (size_t)n);
+        }
+        ::closesocket(s);
+        return !outResp.empty();
+    }
+
+    static int parseSpectators(const std::string& resp) {
+        size_t pos = resp.find("\"spectators\"");
+        if(pos == std::string::npos) return -1;
+        pos = resp.find(':', pos);
+        if(pos == std::string::npos) return -1;
+        return atoi(resp.c_str() + pos + 1);
+    }
+
+    void threadMain() {
+        std::vector<uint16_t> localBuf;
+        std::vector<Bytef> compBuf;
+        while(running.load()) {
+            if(spectators.load() <= 0) {
+                std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: close\r\n\r\n";
+                std::string resp;
+                if(httpRequest(serverHost, req, nullptr, 0, resp)) {
+                    int cnt = parseSpectators(resp);
+                    if(cnt >= 0) spectators.store(cnt);
+                }
+                std::unique_lock<std::mutex> lk(mtx);
+                cv.wait_for(lk, std::chrono::milliseconds(spectators.load() > 0 ? 10 : 900), [&] { return !running.load(); });
+                continue;
+            }
+
+            uint w = 0, h = 0;
+            uint32_t s = 0;
+            {
+                std::unique_lock<std::mutex> lk(mtx);
+                cv.wait_for(lk, std::chrono::milliseconds(100), [&] { return !running.load() || hasNewFrame; });
+                if(!running.load()) break;
+                if(!hasNewFrame) {
+                    lk.unlock();
+                    std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: close\r\n\r\n";
+                    std::string resp;
+                    if(httpRequest(serverHost, req, nullptr, 0, resp)) {
+                        int cnt = parseSpectators(resp);
+                        if(cnt >= 0) spectators.store(cnt);
+                    }
+                    continue;
+                }
+                localBuf.swap(rgb565);
+                w = width;
+                h = height;
+                s = seq;
+                hasNewFrame = false;
+            }
+
+            if(w == 0 || h == 0 || localBuf.empty()) continue;
+            uLongf srcLen = (uLongf)(localBuf.size() * sizeof(uint16_t));
+            uLongf dstLen = compressBound(srcLen);
+            compBuf.resize(dstLen);
+            if(compress2(compBuf.data(), &dstLen, (const Bytef*)localBuf.data(), srcLen, Z_BEST_SPEED) == Z_OK) {
+                std::string path = "/api/spectate/push?p1=" + p1Encoded + "&w=" + std::to_string(w) + "&h=" + std::to_string(h) + "&seq=" + std::to_string(s);
+                std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(dstLen) + "\r\nConnection: close\r\n\r\n";
+                std::string resp;
+                if(httpRequest(serverHost, req, compBuf.data(), (size_t)dstLen, resp)) {
+                    int cnt = parseSpectators(resp);
+                    if(cnt >= 0) spectators.store(cnt);
+                }
+            }
+        }
+    }
+};
+SpectateStreamer g_spectateStreamer;
+} // namespace
+
+auto spectateStreamerStart(const string& host, const string& p1Name) -> void {
+    g_spectateStreamer.running.store(false);
+    g_spectateStreamer.cv.notify_all();
+    if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
+    g_spectateStreamer.serverHost = (const char*)host;
+    g_spectateStreamer.p1Encoded = SpectateStreamer::urlEncode((const char*)p1Name);
+    g_spectateStreamer.spectators.store(0);
+    g_spectateStreamer.hasNewFrame = false;
+    g_spectateStreamer.seq = 0;
+    g_spectateStreamer.running.store(true);
+    g_spectateStreamer.worker = std::thread([] { g_spectateStreamer.threadMain(); });
+}
+
+auto spectateStreamerStop() -> void {
+    g_spectateStreamer.running.store(false);
+    g_spectateStreamer.cv.notify_all();
+    if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
+}
+#endif
+
+auto Program::netplayCaptureSpectateFrame(const uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+#ifdef _WIN32
+    if(!output || !g_spectateStreamer.running.load() || g_spectateStreamer.spectators.load() <= 0) return;
+    const uint64 nowMs = chrono::millisecond();
+    if(nowMs - g_spectateStreamer.lastCaptureMs < 45) return;
+    g_spectateStreamer.lastCaptureMs = nowMs;
+
+    const uint stepX = (width > 256) ? (width / 256) : 1;
+    const uint stepY = (height > 240) ? (height / 240) : 1;
+    const uint outW = width / stepX;
+    const uint outH = height / stepY;
+    const uint stride = pitchBytes >> 2;
+
+    std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
+    g_spectateStreamer.rgb565.resize((size_t)outW * outH);
+    uint16_t* dst = g_spectateStreamer.rgb565.data();
+    for(uint y = 0; y < outH; ++y) {
+        const uint32_t* row = output + (y * stepY) * stride;
+        for(uint x = 0; x < outW; ++x) {
+            const uint32_t p = row[x * stepX];
+            const uint16_t r = (uint16_t)(((p >> 16) & 0xFFu) >> 3);
+            const uint16_t g = (uint16_t)(((p >>  8) & 0xFFu) >> 2);
+            const uint16_t b = (uint16_t)(((p >>  0) & 0xFFu) >> 3);
+            dst[y * outW + x] = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    }
+    g_spectateStreamer.width = outW;
+    g_spectateStreamer.height = outH;
+    g_spectateStreamer.seq++;
+    g_spectateStreamer.hasNewFrame = true;
+    g_spectateStreamer.cv.notify_one();
+#else
+    (void)output; (void)pitchBytes; (void)width; (void)height;
+#endif
 }

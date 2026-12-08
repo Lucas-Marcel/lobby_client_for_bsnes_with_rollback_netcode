@@ -293,6 +293,7 @@ bool EmulatorRegistry::launch_netplay(
         if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
         if (params.format > 0) args += " --netplay-format=" + std::to_string(params.format);
         if (!params.mode.empty()) args += " --netplay-mode=" + params.mode;
+        if (!params.server_host.empty()) args += " --netplay-server=" + params.server_host;
     }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }
