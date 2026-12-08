@@ -460,15 +460,24 @@ auto Program::netplayPollChat() -> void {
     // Update edge state for all keys used
     bool tEdge = keyPressedEdge('T');
     bool f2Edge = keyPressedEdge(VK_F2);
+    bool tabEdge = keyPressedEdge(VK_TAB);
     bool escEdge = keyPressedEdge(VK_ESCAPE);
     bool retEdge = keyPressedEdge(VK_RETURN);
     bool bsEdge = keyPressedEdge(VK_BACK);
 
     if(!netplay.chat.typing) {
+        if(bsEdge) {
+            netplay.stats.showStatsHud = !netplay.stats.showStatsHud;
+            showMessage(netplay.stats.showStatsHud ? "Stats HUD: On" : "Stats HUD: Off");
+        }
+        if(tabEdge) {
+            netplay.stats.showPlayersHud = !netplay.stats.showPlayersHud;
+            showMessage(netplay.stats.showPlayersHud ? "Players HUD: On" : "Players HUD: Off");
+        }
         if(f2Edge) {
-            netplay.stats.hudMode = (netplay.stats.hudMode + 1) % 3;
-            const char* labels[3] = { "Stats HUD: Discrete", "Stats HUD: Detailed", "Stats HUD: Hidden" };
-            showMessage(labels[netplay.stats.hudMode]);
+            netplay.stats.hudMode = (netplay.stats.hudMode == 0) ? 1 : 0;
+            netplay.stats.showStatsHud = true;
+            showMessage(netplay.stats.hudMode == 0 ? "Stats HUD: Discrete" : "Stats HUD: Detailed");
         }
         // Sync key table while not typing so opening chat doesn't replay old edges
         for(int vk = 0x20; vk <= 0xDF; ++vk) {
@@ -800,7 +809,7 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
 
 auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
     if(!output || width < 128 || height < 64) return;
-    if(netplay.stats.hudMode == 2) return;
+    if(!netplay.stats.showStatsHud) return;
     const uint64 nowMs = chrono::millisecond();
 
     if(nowMs - netplay.stats.lastHudMs >= 500 || !netplay.stats.strPerf) {
@@ -1035,6 +1044,7 @@ auto Program::drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint 
 
 auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
     if(!output || width < 128 || height < 64) return;
+    if(!netplay.stats.showPlayersHud) return;
     const uint stride = pitchBytes >> 2;
     const uint charW = 4;
 
@@ -1060,20 +1070,20 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
     const uint barY0 = 3;
     const uint barY1 = min(height, barY0 + 5 + padY * 2);
 
-    // Dark translucent backdrop bar (~70% darken)
+    // Subtle translucent backdrop bar (~38% darken)
     for(uint py = barY0; py < barY1; ++py) {
         uint32_t* row = output + py * stride;
         for(uint px = barX0; px < barX1; ++px) {
             uint32_t p = row[px];
-            uint32_t r = ((p >> 16) & 255) >> 2;
-            uint32_t g = ((p >>  8) & 255) >> 2;
-            uint32_t b = ((p >>  0) & 255) >> 2;
+            uint32_t r = (((p >> 16) & 255) * 5) >> 3;
+            uint32_t g = (((p >>  8) & 255) * 5) >> 3;
+            uint32_t b = (((p >>  0) & 255) * 5) >> 3;
             row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
 
     const uint textY = barY0 + padY;
-    osdDrawText3x5(output, stride, width, height, p1X, textY, 0xFFFF3C3Cu, p1, true);   // P1 Crimson Red
-    osdDrawText3x5(output, stride, width, height, vsX, textY, 0xFF22C55Eu, vs, true);   // VS / FT Green
-    osdDrawText3x5(output, stride, width, height, p2X, textY, 0xFF38BDF8u, p2, true);   // P2 Cyan
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x94FF3C3Cu, p1, true);   // P1 Crimson Red (~58% opacity)
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x9422C55Eu, vs, true);   // VS Green (~58% opacity)
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x9438BDF8u, p2, true);   // P2 Cyan (~58% opacity)
 }

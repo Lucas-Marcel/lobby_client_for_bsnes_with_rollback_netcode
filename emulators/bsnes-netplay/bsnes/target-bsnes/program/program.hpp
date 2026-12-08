@@ -165,7 +165,9 @@ struct Program : Lock, Emulator::Platform {
       uint resimCount = 0;
       uint rollbackFrames = 0;
       uint64 lastHudMs = 0;
-      uint8 hudMode = 0; // 0 = compact (discrete), 1 = detailed, 2 = hidden
+      uint8 hudMode = 0; // 0 = compact (discrete), 1 = detailed
+      bool showStatsHud = true;
+      bool showPlayersHud = true;
       string strPerf;
       string strFt;
       string strMode;
