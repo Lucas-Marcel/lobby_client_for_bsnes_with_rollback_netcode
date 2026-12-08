@@ -1605,12 +1605,21 @@ auto spectateRunFrame(Program& prog) -> void {
         }
     }
     if(!stateToLoad.empty()) {
+        const uint expectedSize = emulator->serialize(0).size();
+        if(stateToLoad.size() != expectedSize) {
+            prog.showMessage("Spectate error: ROM state size mismatch");
+            prog.netplay.disconnected = true;
+            prog.netplay.disconnectReason = 2;
+            prog.netplay.disconnectTimeMs = chrono::millisecond();
+            return;
+        }
         serializer s(stateToLoad.data(), stateToLoad.size());
         emulator->unserialize(s);
         g_spectateReceiver.synced = true;
         g_spectateReceiver.bufferingDone = false;
         g_spectateReceiver.currentFrame = stateFrame;
-        g_spectateReceiver.emptySinceMs = 0;
+        if(prog.netplay.inputs.size() < 2) return;
+    g_spectateReceiver.emptySinceMs = 0;
         {
             std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
             while(!g_spectateReceiver.inputQueue.empty() && g_spectateReceiver.inputQueue.front().frame < stateFrame) {
@@ -1663,6 +1672,7 @@ auto spectateRunFrame(Program& prog) -> void {
         return;
     }
 
+    if(prog.netplay.inputs.size() < 2) return;
     g_spectateReceiver.emptySinceMs = 0;
     for(const auto& rec : toRun) {
         prog.netplay.inputs[0].u.value = (int16)rec.p1;
@@ -1677,12 +1687,18 @@ auto spectateRunFrame(Program& prog) -> void {
 
 auto Program::netplaySpectateStart() -> void {
     spectateReceiverStop();
+    WSADATA wsa{};
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+
+    netplay.inputs.reset();
+    netplay.inputs.append(Netplay::Buttons());
+    netplay.inputs.append(Netplay::Buttons());
+    emulator->connect(0, Netplay::Device::Gamepad);
+    emulator->connect(1, Netplay::Device::Gamepad);
+
     netplayApplyDeterministicSettings();
     emulator->power();
     netplay.config.num_players = 2;
-    netplay.inputs.resize(2);
-    netplay.inputs[0].u.value = 0;
-    netplay.inputs[1].u.value = 0;
     netplay.spectating = true;
     netplay.disconnected = false;
     netplay.disconnectReason = 0;
