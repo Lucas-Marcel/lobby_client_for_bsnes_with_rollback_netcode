@@ -49,14 +49,13 @@ auto Program::create() -> void {
   netplayWindow.create();
 
   if(settings.general.crashed) {
-    MessageDialog(
-      "Driver crash detected. Hardware drivers have been disabled.\n"
-      "Please reconfigure drivers in the advanced settings panel."
-    ).setAlignment(*presentation).information();
-    settings.video.driver = "None";
-    settings.audio.driver = "None";
-    settings.input.driver = "None";
+    settings.video.driver = ruby::Video::safestDriver();
+    settings.audio.driver = ruby::Audio::safestDriver();
+    settings.input.driver = ruby::Input::safestDriver();
   }
+  if(settings.video.driver == "None" || !settings.video.driver) settings.video.driver = ruby::Video::safestDriver();
+  if(settings.audio.driver == "None" || !settings.audio.driver) settings.audio.driver = ruby::Audio::safestDriver();
+  if(settings.input.driver == "None" || !settings.input.driver) settings.input.driver = ruby::Input::safestDriver();
 
   settings.general.crashed = true;
   settings.save();
