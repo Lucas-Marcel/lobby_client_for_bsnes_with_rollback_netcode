@@ -183,12 +183,14 @@ struct Program : Lock, Emulator::Platform {
     uint counter = 0;
     double speedScale = 1.0;
     bool disconnected = false;
+    bool spectating = false;
     int disconnectReason = 0; // 1 = opponent closed window, 2 = network connection lost
     uint64 disconnectTimeMs = 0;
   } netplay;
   auto netplayMode(Netplay::Mode) -> void;
   auto netplayApplyDeterministicSettings() -> void;
   auto netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay, vector<string>& remotes, vector<string>& spectator, bool detectDesyncs) -> void;
+  auto netplaySpectateStart() -> void;
   auto netplayStressStart(uint8 players, uint8 checkDistance) -> void;
   auto netplayRandomInput(uint player) -> Netplay::Buttons;
   auto netplayStop() -> void;
@@ -211,7 +213,6 @@ struct Program : Lock, Emulator::Platform {
   auto netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
-  auto netplayCaptureSpectateFrame(const uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   uint64 volumeOsdTimeMs = 0;
 
@@ -334,6 +335,8 @@ public:
   uint netplayFormat = 0;
   string netplayConnMode = "P2P";
   string netplayServerHost;
+  bool netplaySpectateMode = false;
+  string netplayViewerName;
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;
   bool stressTestEnabled = false;

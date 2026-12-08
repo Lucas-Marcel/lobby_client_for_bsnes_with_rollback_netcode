@@ -43,6 +43,9 @@ Source: "..\build\libgcc_s_seh-1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\libstdc++-6.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\libwinpthread-1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\emulators\bsnes-netplay\bsnes\out\bsnes.exe"; DestDir: "{app}\emulators\bsnes"; Flags: ignoreversion
+Source: "..\build\libgcc_s_seh-1.dll"; DestDir: "{app}\emulators\bsnes"; Flags: ignoreversion
+Source: "..\build\libstdc++-6.dll"; DestDir: "{app}\emulators\bsnes"; Flags: ignoreversion
+Source: "..\build\libwinpthread-1.dll"; DestDir: "{app}\emulators\bsnes"; Flags: ignoreversion
 Source: "..\assets\icons\*"; DestDir: "{app}\assets\icons"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\sounds\*"; DestDir: "{app}\assets\sounds"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\thumbnails\*"; DestDir: "{app}\assets\thumbnails"; Flags: ignoreversion recursesubdirs createallsubdirs

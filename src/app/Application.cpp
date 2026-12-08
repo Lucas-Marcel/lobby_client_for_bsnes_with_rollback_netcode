@@ -24,7 +24,6 @@
 #include <thread>
 #include <vector>
 
-#include <zlib.h>
 #include <nlohmann/json.hpp>
 
 #include "core/AppVersion.hpp"
@@ -929,194 +928,35 @@ uint32_t read_le32(const uint8_t* p) {
 } // namespace
 
 void Application::start_spectate(const ui::LiveMatch& match) {
-    stop_spectate();
-
-    m_lobby.spectate = {};
-    m_lobby.spectate.p1_name = match.p1_name;
-    m_lobby.spectate.p2_name = match.p2_name;
-    m_lobby.spectate.game = match.game;
-    m_lobby.spectate.status = "Connecting to live stream...";
-    m_lobby.active_modal = ui::ModalType::LiveSpectate;
-
-    const std::string host = m_lobby.profile.server_host;
-    const std::string p1 = match.p1_name;
-    const std::string viewer = m_lobby.profile.nickname;
-
-    {
-        std::lock_guard<std::mutex> lock(g_spectate.mtx);
-        g_spectate.has_new_frame = false;
-        g_spectate.width = 0;
-        g_spectate.height = 0;
-        g_spectate.spectators = 0;
-        g_spectate.status = "Connecting to live stream...";
-        g_spectate.argb.clear();
+    const auto* cfg = m_emulators.find_by_id(match.emulator);
+    if (!cfg) {
+        push_system_chat("Cannot spectate: emulator '" + match.emulator + "' is not configured.");
+        return;
+    }
+    std::string rom_err;
+    if (!m_emulators.is_rom_compatible(*cfg, match.game, &rom_err)) {
+        push_system_chat("Cannot spectate (" + match.game + "): " + rom_err);
+        return;
     }
 
-    g_spectate.stop_requested.store(false);
-    g_spectate.active.store(true);
-    g_spectate.worker = std::thread([host, p1, viewer]() {
-        uint32_t seq = 0;
-        std::vector<uint8_t> body;
-        std::vector<uint16_t> rgb565;
-        uintptr_t sock_handle = static_cast<uintptr_t>(~uintptr_t(0));
+    core::NetplayLaunchParams params;
+    params.spectate_mode = true;
+    params.rom_path = m_emulators.find_rom_for_game(*cfg, match.game);
+    params.server_host = m_lobby.profile.server_host;
+    params.p1_name = match.p1_name;
+    params.p2_name = match.p2_name;
+    params.viewer_name = m_lobby.profile.nickname;
 
-        while (!g_spectate.stop_requested.load()) {
-            const std::string path =
-                "/api/spectate/frame?p1=" + spectate_url_encode(p1) +
-                "&viewer=" + spectate_url_encode(viewer) +
-                "&since=" + std::to_string(seq);
-
-            int status_code = 0;
-            if (!spectate_http_get(sock_handle, host, 7078, path, status_code, body)) {
-                {
-                    std::lock_guard<std::mutex> lock(g_spectate.mtx);
-                    g_spectate.status = "Reconnecting to stream...";
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(350));
-                continue;
-            }
-
-            if (status_code == 200 && body.size() >= 16) {
-                const uint32_t new_seq = read_le32(body.data() + 0);
-                const uint16_t w = read_le16(body.data() + 4);
-                const uint16_t h = read_le16(body.data() + 6);
-                const uint16_t spec = read_le16(body.data() + 8);
-                const uint32_t payload_len = read_le32(body.data() + 12);
-
-                if (w > 0 && h > 0 && w <= 512 && h <= 480 &&
-                    static_cast<size_t>(16) + payload_len <= body.size()) {
-                    const size_t pixel_count = static_cast<size_t>(w) * static_cast<size_t>(h);
-                    rgb565.resize(pixel_count);
-                    uLongf raw_bytes = static_cast<uLongf>(pixel_count * sizeof(uint16_t));
-
-                    if (uncompress(
-                            reinterpret_cast<Bytef*>(rgb565.data()),
-                            &raw_bytes,
-                            body.data() + 16,
-                            static_cast<uLong>(payload_len)) == Z_OK &&
-                        raw_bytes == static_cast<uLongf>(pixel_count * sizeof(uint16_t))) {
-                        std::vector<uint32_t> argb(pixel_count);
-                        for (size_t i = 0; i < pixel_count; ++i) {
-                            const uint16_t px = rgb565[i];
-                            uint32_t r = (px >> 11) & 0x1F;
-                            r = (r << 3) | (r >> 2);
-                            uint32_t g = (px >> 5) & 0x3F;
-                            g = (g << 2) | (g >> 4);
-                            uint32_t b = px & 0x1F;
-                            b = (b << 3) | (b >> 2);
-                            argb[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
-                        }
-
-                        {
-                            std::lock_guard<std::mutex> lock(g_spectate.mtx);
-                            g_spectate.argb.swap(argb);
-                            g_spectate.width = w;
-                            g_spectate.height = h;
-                            g_spectate.spectators = spec;
-                            g_spectate.has_new_frame = true;
-                            g_spectate.status = "LIVE";
-                        }
-                        seq = new_seq;
-                    }
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            } else if (status_code == 204) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            } else if (status_code == 404) {
-                {
-                    std::lock_guard<std::mutex> lock(g_spectate.mtx);
-                    g_spectate.status = (seq == 0)
-                        ? "Waiting for host to start streaming..."
-                        : "Match stream ended.";
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(350));
-            } else {
-                {
-                    std::lock_guard<std::mutex> lock(g_spectate.mtx);
-                    g_spectate.status = "Stream unavailable (" + std::to_string(status_code) + ")";
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(350));
-            }
-        }
-#ifdef _WIN32
-        if (sock_handle != static_cast<uintptr_t>(~uintptr_t(0))) {
-            closesocket(static_cast<SOCKET>(sock_handle));
-        }
-#endif
-    });
-}
-
-void Application::stop_spectate() {
-    g_spectate.stop_requested.store(true);
-    if (g_spectate.worker.joinable()) {
-        g_spectate.worker.join();
-    }
-    g_spectate.active.store(false);
-
-    if (g_spectate.tex) {
-        SDL_DestroyTexture(g_spectate.tex);
-        g_spectate.tex = nullptr;
-        g_spectate.tex_w = 0;
-        g_spectate.tex_h = 0;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_spectate.mtx);
-        g_spectate.has_new_frame = false;
-        g_spectate.argb.clear();
-    }
-
-    m_lobby.spectate.texture = nullptr;
-    if (m_lobby.active_modal == ui::ModalType::LiveSpectate) {
-        m_lobby.active_modal = ui::ModalType::None;
+    std::string err;
+    if (m_emulators.launch_netplay(*cfg, params, err)) {
+        push_system_chat("Opening bsnes to spectate " + match.p1_name + " vs " + match.p2_name + " (" + match.game + ")...");
+    } else {
+        push_system_chat("Failed to launch bsnes spectate: " + err);
     }
 }
 
-void Application::poll_spectate() {
-    if (!g_spectate.active.load()) return;
+void Application::stop_spectate() {}
 
-    std::vector<uint32_t> frame;
-    int w = 0;
-    int h = 0;
-    bool got_frame = false;
-
-    {
-        std::lock_guard<std::mutex> lock(g_spectate.mtx);
-        m_lobby.spectate.status = g_spectate.status;
-        m_lobby.spectate.spectator_count = g_spectate.spectators;
-        if (g_spectate.has_new_frame) {
-            g_spectate.has_new_frame = false;
-            w = g_spectate.width;
-            h = g_spectate.height;
-            frame.swap(g_spectate.argb);
-            got_frame = true;
-        }
-    }
-
-    if (got_frame && m_renderer && w > 0 && h > 0 &&
-        frame.size() == static_cast<size_t>(w) * static_cast<size_t>(h)) {
-        if (!g_spectate.tex || g_spectate.tex_w != w || g_spectate.tex_h != h) {
-            if (g_spectate.tex) {
-                SDL_DestroyTexture(g_spectate.tex);
-                g_spectate.tex = nullptr;
-            }
-            g_spectate.tex = SDL_CreateTexture(
-                m_renderer,
-                SDL_PIXELFORMAT_ARGB8888,
-                SDL_TEXTUREACCESS_STREAMING,
-                w,
-                h
-            );
-            g_spectate.tex_w = w;
-            g_spectate.tex_h = h;
-        }
-        if (g_spectate.tex) {
-            SDL_UpdateTexture(g_spectate.tex, nullptr, frame.data(), w * static_cast<int>(sizeof(uint32_t)));
-            m_lobby.spectate.texture = g_spectate.tex;
-            m_lobby.spectate.width = w;
-            m_lobby.spectate.height = h;
-        }
-    }
-}
+void Application::poll_spectate() {}
 
 } // namespace client

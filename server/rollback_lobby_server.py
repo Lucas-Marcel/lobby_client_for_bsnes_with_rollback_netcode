@@ -700,32 +700,66 @@ class RollbackLobbyServer:
             writer.write(hdr + body)
             await writer.drain()
 
-        if method == "POST" and path == "/api/spectate/push":
+        if method == "POST" and path == "/api/spectate/state":
             clen = int(headers.get("content-length", "0") or "0")
-            if clen <= 0 or clen > 262144:
+            if clen <= 0 or clen > 2097152:
                 await send_http("400 Bad Request", "text/plain", b"Invalid size")
                 return False
-            body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0)
+            body = await asyncio.wait_for(reader.readexactly(clen), timeout=10.0)
             p1 = qparams.get("p1", [""])[0].strip().lower()
-            w = int(qparams.get("w", ["256"])[0])
-            h = int(qparams.get("h", ["224"])[0])
-            seq = int(qparams.get("seq", ["0"])[0])
+            frame = int(qparams.get("frame", ["0"])[0])
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return keep_alive
             now_ts = time.time()
             st = self.live_streams.setdefault(p1, {
-                "w": w, "h": h, "seq": 0, "frame": b"", "last_update": now_ts, "spectators": {}
+                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
+                "inputs": [], "want_state": False, "last_update": now_ts, "spectators": {}
             })
-            st["w"] = w
-            st["h"] = h
-            st["seq"] = seq
-            st["frame"] = body
+            st["state_frame"] = frame
+            st["state_blob"] = body
+            st["state_ts"] = now_ts
+            st["want_state"] = False
+            st["last_update"] = now_ts
+            st["inputs"] = [rec for rec in st.get("inputs", []) if rec[0] >= frame]
+            specs = st["spectators"]
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
+                del specs[k]
+            await send_http("200 OK", "application/json", json.dumps({"spectators": len(specs), "want_state": False}).encode("utf-8"))
+            return keep_alive
+
+        if method == "POST" and path == "/api/spectate/inputs":
+            clen = int(headers.get("content-length", "0") or "0")
+            if clen < 0 or clen > 65536 or (clen % 8) != 0:
+                await send_http("400 Bad Request", "text/plain", b"Invalid size")
+                return False
+            body = await asyncio.wait_for(reader.readexactly(clen), timeout=5.0) if clen > 0 else b""
+            p1 = qparams.get("p1", [""])[0].strip().lower()
+            if not p1:
+                await send_http("400 Bad Request", "text/plain", b"Missing p1")
+                return keep_alive
+            now_ts = time.time()
+            st = self.live_streams.setdefault(p1, {
+                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
+                "inputs": [], "want_state": True, "last_update": now_ts, "spectators": {}
+            })
+            inps = st.setdefault("inputs", [])
+            last_f = inps[-1][0] if inps else -1
+            for off in range(0, len(body), 8):
+                f, b1, b2 = struct.unpack_from("<IHH", body, off)
+                if f > last_f:
+                    inps.append((f, b1, b2))
+                    last_f = f
+            if len(inps) > 3600:
+                del inps[:-3600]
             st["last_update"] = now_ts
             specs = st["spectators"]
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
-            await send_http("200 OK", "application/json", json.dumps({"spectators": len(specs)}).encode("utf-8"))
+            await send_http("200 OK", "application/json", json.dumps({
+                "spectators": len(specs),
+                "want_state": bool(st.get("want_state", False)),
+            }).encode("utf-8"))
             return keep_alive
 
         if method == "GET" and path == "/api/spectate/status":
@@ -733,37 +767,64 @@ class RollbackLobbyServer:
             now_ts = time.time()
             st = self.live_streams.get(p1)
             cnt = 0
+            want = False
             if st:
                 specs = st["spectators"]
                 for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                     del specs[k]
                 cnt = len(specs)
-            await send_http("200 OK", "application/json", json.dumps({"spectators": cnt}).encode("utf-8"))
+                want = bool(st.get("want_state", False)) or (cnt > 0 and not st.get("state_blob"))
+            await send_http("200 OK", "application/json", json.dumps({"spectators": cnt, "want_state": want}).encode("utf-8"))
             return keep_alive
 
-        if method == "GET" and path == "/api/spectate/frame":
+        if method == "GET" and path == "/api/spectate/state":
             p1 = qparams.get("p1", [""])[0].strip().lower()
             viewer = qparams.get("viewer", ["anon"])[0].strip()[:32] or "anon"
-            since = int(qparams.get("since", ["0"])[0])
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return keep_alive
             now_ts = time.time()
             st = self.live_streams.setdefault(p1, {
-                "w": 0, "h": 0, "seq": 0, "frame": b"", "last_update": 0.0, "spectators": {}
+                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
+                "inputs": [], "want_state": True, "last_update": 0.0, "spectators": {}
             })
             specs = st["spectators"]
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
-            if (now_ts - st.get("last_update", 0.0)) > 10.0 or not st.get("frame"):
+            if not st.get("state_blob") or (now_ts - st.get("state_ts", 0.0)) > 2.0:
+                st["want_state"] = True
+            if not st.get("state_blob") or (now_ts - st.get("last_update", 0.0)) > 10.0:
+                await send_http("404 Not Found", "text/plain", b"Waiting for state")
+                return keep_alive
+            pkt = struct.pack("<I", int(st["state_frame"])) + st["state_blob"]
+            await send_http("200 OK", "application/octet-stream", pkt)
+            return keep_alive
+
+        if method == "GET" and path == "/api/spectate/inputs":
+            p1 = qparams.get("p1", [""])[0].strip().lower()
+            viewer = qparams.get("viewer", ["anon"])[0].strip()[:32] or "anon"
+            since = int(qparams.get("since", ["-1"])[0])
+            if not p1:
+                await send_http("400 Bad Request", "text/plain", b"Missing p1")
+                return keep_alive
+            now_ts = time.time()
+            st = self.live_streams.setdefault(p1, {
+                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
+                "inputs": [], "want_state": True, "last_update": 0.0, "spectators": {}
+            })
+            specs = st["spectators"]
+            specs[viewer] = now_ts
+            for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
+                del specs[k]
+            if (now_ts - st.get("last_update", 0.0)) > 10.0:
                 await send_http("404 Not Found", "text/plain", b"Stream ended")
                 return keep_alive
-            if st["seq"] == since:
+            recs = [rec for rec in st.get("inputs", []) if rec[0] > since]
+            if not recs:
                 await send_http("204 No Content", "application/octet-stream", b"")
                 return keep_alive
-            frame = st["frame"]
-            pkt = struct.pack("<IHHHHI", st["seq"], st["w"], st["h"], len(specs), 0, len(frame)) + frame
+            pkt = b"".join(struct.pack("<IHH", f, b1, b2) for (f, b1, b2) in recs)
             await send_http("200 OK", "application/octet-stream", pkt)
             return keep_alive
 

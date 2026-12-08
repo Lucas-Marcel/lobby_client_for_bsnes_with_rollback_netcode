@@ -1,7 +1,7 @@
 target := bsnes
 binary := application
 build := performance
-openmp := true
+openmp := false
 local := false
 flags += -I. -I..
 
@@ -22,7 +22,7 @@ include $(nall.path)/GNUmakefile
 
 ifeq ($(platform),windows)
   ifeq ($(binary),application)
-    options += -luuid -lkernel32 -luser32 -lgdi32 -lcomctl32 -lcomdlg32 -lshell32 -Wl,-Bstatic -lz -Wl,-Bdynamic
+    options += -static-libgcc -static-libstdc++ -luuid -lkernel32 -luser32 -lgdi32 -lcomctl32 -lcomdlg32 -lshell32 -Wl,-Bstatic -lwinpthread -lz -Wl,-Bdynamic
     options += -Wl,-enable-auto-import
     options += -Wl,-enable-runtime-pseudo-reloc
   else ifeq ($(binary),library)

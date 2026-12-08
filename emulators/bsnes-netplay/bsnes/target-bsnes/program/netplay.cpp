@@ -2,7 +2,9 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <zlib.h>
+#include <algorithm>
 #include <atomic>
+#include <deque>
 #include <vector>
 #endif
 
@@ -172,6 +174,7 @@ auto Program::netplayStop() -> void {
     netplay.counter = 0;
     netplay.speedScale = 1.0;
     netplay.disconnected = false;
+    netplay.spectating = false;
     netplay.disconnectReason = 0;
     netplay.disconnectTimeMs = 0;
 
@@ -186,7 +189,9 @@ auto Program::netplayStop() -> void {
     netplay.stats = {};
 #ifdef _WIN32
     extern auto spectateStreamerStop() -> void;
+    extern auto spectateReceiverStop() -> void;
     spectateStreamerStop();
+    spectateReceiverStop();
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
         netplay.chat.sock = ~uintptr_t(0);
@@ -227,6 +232,14 @@ auto Program::netplayRun() -> bool {
         }
         return true;
     }
+
+#ifdef _WIN32
+    if(netplay.mode == Netplay::Running && netplay.spectating) {
+        extern auto spectateRunFrame(Program& prog) -> void;
+        spectateRunFrame(*this);
+        return true;
+    }
+#endif
 
     if(netplay.mode == Netplay::Running) {
         gekko_network_poll(netplay.session);
@@ -350,6 +363,14 @@ auto Program::netplayRun() -> bool {
                 }
             }
             memcpy(netplay.inputs.data(), ev->data.adv.inputs, sizeof(Netplay::Buttons) * netplay.config.num_players);
+#ifdef _WIN32
+            if(netplayLocalPlayer == 0 && !netplay.spectating && netplayServerHost) {
+                extern auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollingBack) -> void;
+                const uint16_t b1 = (uint16_t)netplay.inputs[0].u.value;
+                const uint16_t b2 = (netplay.config.num_players > 1) ? (uint16_t)netplay.inputs[1].u.value : 0;
+                spectateHostBeforeRun((uint32_t)ev->data.adv.frame, b1, b2, ev->data.adv.rolling_back);
+            }
+#endif
             bool resetTriggered = false;
             for(uint i = 0; i < netplay.config.num_players; ++i) {
                 if(netplay.inputs[i].u.btn.reset) {
@@ -1126,46 +1147,60 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
 
 #ifdef _WIN32
 namespace {
-struct SpectateStreamer {
-    std::atomic<bool> running{false};
-    std::atomic<int> spectators{0};
-    std::mutex mtx;
-    std::condition_variable cv;
-    std::thread worker;
-    std::vector<uint16_t> rgb565;
-    uint width = 0;
-    uint height = 0;
-    uint32_t seq = 0;
-    uint64 lastCaptureMs = 0;
-    bool hasNewFrame = false;
-    std::string serverHost;
-    std::string p1Encoded;
 
-    static std::string urlEncode(const char* s) {
-        std::string out;
-        for(; *s; ++s) {
-            unsigned char c = (unsigned char)*s;
-            if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-                out.push_back((char)c);
-            } else {
-                char buf[4];
-                snprintf(buf, sizeof(buf), "%%%02X", c);
-                out.append(buf);
-            }
+struct SpectateInputRec {
+    uint32_t frame = 0;
+    uint16_t p1 = 0;
+    uint16_t p2 = 0;
+};
+
+static std::string spectateUrlEncode(const char* s) {
+    std::string out;
+    if(!s) return out;
+    for(; *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+            out.push_back((char)c);
+        } else {
+            char buf[4];
+            snprintf(buf, sizeof(buf), "%%%02X", c);
+            out.append(buf);
         }
-        return out;
     }
+    return out;
+}
 
+static uint32_t spectateReadLe32(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t spectateReadLe16(const uint8_t* p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static void spectateWriteLe32(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFF);
+    p[1] = (uint8_t)((v >> 8) & 0xFF);
+    p[2] = (uint8_t)((v >> 16) & 0xFF);
+    p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+static void spectateWriteLe16(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFF);
+    p[1] = (uint8_t)((v >> 8) & 0xFF);
+}
+
+struct KeepAliveHttp {
     SOCKET sock = INVALID_SOCKET;
 
-    void closeSock() {
+    void close() {
         if(sock != INVALID_SOCKET) {
             ::closesocket(sock);
             sock = INVALID_SOCKET;
         }
     }
 
-    bool ensureSock(const std::string& host) {
+    bool ensure(const std::string& host) {
         if(sock != INVALID_SOCKET) return true;
         addrinfo hints{};
         hints.ai_family = AF_INET;
@@ -1174,7 +1209,7 @@ struct SpectateStreamer {
         if(getaddrinfo(host.c_str(), "7078", &hints, &res) != 0 || !res) return false;
         SOCKET s = ::socket(res->ai_family, res->ai_socktype, res->ai_protocol);
         if(s == INVALID_SOCKET) { freeaddrinfo(res); return false; }
-        DWORD tv = 2000;
+        DWORD tv = 2500;
         ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
         ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
         int nodelay = 1;
@@ -1189,9 +1224,11 @@ struct SpectateStreamer {
         return true;
     }
 
-    bool httpRequest(const std::string& host, const std::string& req, const uint8_t* body, size_t bodyLen, std::string& outResp) {
+    bool request(const std::string& host, const std::string& req, const uint8_t* body, size_t bodyLen, int& outStatus, std::vector<uint8_t>& outBody) {
+        outStatus = 0;
+        outBody.clear();
         for(int attempt = 0; attempt < 2; ++attempt) {
-            if(!ensureSock(host)) return false;
+            if(!ensure(host)) return false;
             size_t rsent = 0;
             bool ok = true;
             while(rsent < req.size()) {
@@ -1207,113 +1244,278 @@ struct SpectateStreamer {
                     sent += (size_t)n;
                 }
             }
-            if(!ok) { closeSock(); continue; }
+            if(!ok) { close(); continue; }
 
-            outResp.clear();
-            char buf[2048];
+            std::string raw;
+            char buf[8192];
             size_t hdrEnd = std::string::npos;
             size_t clen = 0;
             for(;;) {
                 int n = ::recv(sock, buf, (int)sizeof(buf), 0);
                 if(n <= 0) { ok = false; break; }
-                outResp.append(buf, (size_t)n);
+                raw.append(buf, (size_t)n);
                 if(hdrEnd == std::string::npos) {
-                    size_t pos = outResp.find("\r\n\r\n");
+                    size_t pos = raw.find("\r\n\r\n");
                     if(pos != std::string::npos) {
                         hdrEnd = pos + 4;
-                        size_t clPos = outResp.find("Content-Length:");
-                        if(clPos == std::string::npos) clPos = outResp.find("content-length:");
+                        size_t sp1 = raw.find(' ');
+                        if(sp1 == std::string::npos || sp1 >= pos) { ok = false; break; }
+                        outStatus = atoi(raw.c_str() + sp1 + 1);
+                        size_t clPos = raw.find("Content-Length:");
+                        if(clPos == std::string::npos) clPos = raw.find("content-length:");
                         if(clPos != std::string::npos && clPos < pos) {
-                            clen = (size_t)strtoul(outResp.c_str() + clPos + 15, nullptr, 10);
+                            clen = (size_t)strtoull(raw.c_str() + clPos + 15, nullptr, 10);
                         }
                     }
                 }
-                if(hdrEnd != std::string::npos && outResp.size() >= hdrEnd + clen) {
+                if(hdrEnd != std::string::npos && raw.size() >= hdrEnd + clen) {
                     break;
                 }
             }
-            if(ok && hdrEnd != std::string::npos) return true;
-            closeSock();
+            if(ok && hdrEnd != std::string::npos) {
+                if(clen > 0) {
+                    outBody.assign((const uint8_t*)raw.data() + hdrEnd, (const uint8_t*)raw.data() + hdrEnd + clen);
+                }
+                return true;
+            }
+            close();
         }
         return false;
     }
+};
 
-    static int parseSpectators(const std::string& resp) {
+struct SpectateStreamer {
+    std::atomic<bool> running{false};
+    std::atomic<int> spectators{0};
+    std::atomic<bool> wantState{false};
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::thread worker;
+    std::string serverHost;
+    std::string p1Encoded;
+
+    // Host frame ring & pending state (guarded by mtx)
+    static constexpr size_t RingSize = 128;
+    SpectateInputRec ring[RingSize] = {};
+    int64_t latestFrame = -1;
+    int64_t nextFlushFrame = 0;
+    int64_t pendingStateFrame = -1;
+    std::vector<uint8_t> pendingStateRaw;
+    bool hasReadyState = false;
+    int64_t readyStateFrame = 0;
+    std::vector<uint8_t> readyStateRaw;
+    std::vector<SpectateInputRec> confirmedInputs;
+
+    static void parseStatusJson(const std::vector<uint8_t>& body, int& outSpec, bool& outWant) {
+        std::string resp((const char*)body.data(), body.size());
         size_t pos = resp.find("\"spectators\"");
-        if(pos == std::string::npos) return -1;
-        pos = resp.find(':', pos);
-        if(pos == std::string::npos) return -1;
-        return atoi(resp.c_str() + pos + 1);
+        if(pos != std::string::npos) {
+            pos = resp.find(':', pos);
+            if(pos != std::string::npos) outSpec = atoi(resp.c_str() + pos + 1);
+        }
+        size_t wpos = resp.find("\"want_state\"");
+        if(wpos != std::string::npos) {
+            outWant = (resp.find("true", wpos) != std::string::npos);
+        }
     }
 
     void threadMain() {
-        std::vector<uint16_t> localBuf;
-        std::vector<Bytef> compBuf;
+        KeepAliveHttp http;
+        std::vector<uint8_t> respBody;
+        std::vector<uint8_t> stateCopy;
+        std::vector<SpectateInputRec> inpCopy;
+        std::vector<uint8_t> payload;
+
         while(running.load()) {
             if(spectators.load() <= 0) {
                 std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
-                std::string resp;
-                if(httpRequest(serverHost, req, nullptr, 0, resp)) {
-                    int cnt = parseSpectators(resp);
+                int st = 0;
+                if(http.request(serverHost, req, nullptr, 0, st, respBody) && st == 200) {
+                    int cnt = -1;
+                    bool want = false;
+                    parseStatusJson(respBody, cnt, want);
                     if(cnt >= 0) spectators.store(cnt);
+                    if(want) wantState.store(true);
                 }
                 std::unique_lock<std::mutex> lk(mtx);
-                cv.wait_for(lk, std::chrono::milliseconds(spectators.load() > 0 ? 10 : 800), [&] { return !running.load(); });
+                cv.wait_for(lk, std::chrono::milliseconds(spectators.load() > 0 ? 10 : 750), [&] { return !running.load(); });
                 continue;
             }
 
-            uint w = 0, h = 0;
-            uint32_t s = 0;
+            bool sendState = false;
+            int64_t stFrame = 0;
             {
                 std::unique_lock<std::mutex> lk(mtx);
-                cv.wait_for(lk, std::chrono::milliseconds(100), [&] { return !running.load() || hasNewFrame; });
+                cv.wait_for(lk, std::chrono::milliseconds(45), [&] {
+                    return !running.load() || hasReadyState || !confirmedInputs.empty();
+                });
                 if(!running.load()) break;
-                if(!hasNewFrame) {
-                    lk.unlock();
-                    std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
-                    std::string resp;
-                    if(httpRequest(serverHost, req, nullptr, 0, resp)) {
-                        int cnt = parseSpectators(resp);
-                        if(cnt >= 0) spectators.store(cnt);
-                    }
-                    continue;
+                if(hasReadyState) {
+                    sendState = true;
+                    stFrame = readyStateFrame;
+                    stateCopy.swap(readyStateRaw);
+                    hasReadyState = false;
                 }
-                localBuf.swap(rgb565);
-                w = width;
-                h = height;
-                s = seq;
-                hasNewFrame = false;
+                if(!confirmedInputs.empty()) {
+                    inpCopy.swap(confirmedInputs);
+                }
             }
 
-            if(w == 0 || h == 0 || localBuf.empty()) continue;
-            uLongf srcLen = (uLongf)(localBuf.size() * sizeof(uint16_t));
-            uLongf dstLen = compressBound(srcLen);
-            compBuf.resize(dstLen);
-            if(compress2(compBuf.data(), &dstLen, (const Bytef*)localBuf.data(), srcLen, Z_BEST_SPEED) == Z_OK) {
-                std::string path = "/api/spectate/push?p1=" + p1Encoded + "&w=" + std::to_string(w) + "&h=" + std::to_string(h) + "&seq=" + std::to_string(s);
-                std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(dstLen) + "\r\nConnection: keep-alive\r\n\r\n";
-                std::string resp;
-                if(httpRequest(serverHost, req, compBuf.data(), (size_t)dstLen, resp)) {
-                    int cnt = parseSpectators(resp);
-                    if(cnt >= 0) spectators.store(cnt);
+            if(sendState && !stateCopy.empty()) {
+                uLongf srcLen = (uLongf)stateCopy.size();
+                uLongf dstLen = compressBound(srcLen);
+                payload.resize(4 + dstLen);
+                spectateWriteLe32(payload.data(), (uint32_t)srcLen);
+                if(compress2(payload.data() + 4, &dstLen, stateCopy.data(), srcLen, Z_BEST_SPEED) == Z_OK) {
+                    size_t totalLen = 4 + (size_t)dstLen;
+                    std::string path = "/api/spectate/state?p1=" + p1Encoded + "&frame=" + std::to_string(stFrame);
+                    std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(totalLen) + "\r\nConnection: keep-alive\r\n\r\n";
+                    int st = 0;
+                    if(http.request(serverHost, req, payload.data(), totalLen, st, respBody) && st == 200) {
+                        int cnt = -1;
+                        bool want = false;
+                        parseStatusJson(respBody, cnt, want);
+                        if(cnt >= 0) spectators.store(cnt);
+                    }
                 }
+                stateCopy.clear();
+            }
+
+            if(!inpCopy.empty()) {
+                payload.resize(inpCopy.size() * 8);
+                for(size_t i = 0; i < inpCopy.size(); ++i) {
+                    spectateWriteLe32(payload.data() + i * 8 + 0, inpCopy[i].frame);
+                    spectateWriteLe16(payload.data() + i * 8 + 4, inpCopy[i].p1);
+                    spectateWriteLe16(payload.data() + i * 8 + 6, inpCopy[i].p2);
+                }
+                std::string path = "/api/spectate/inputs?p1=" + p1Encoded;
+                std::string req = "POST " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(payload.size()) + "\r\nConnection: keep-alive\r\n\r\n";
+                int st = 0;
+                if(http.request(serverHost, req, payload.data(), payload.size(), st, respBody) && st == 200) {
+                    int cnt = -1;
+                    bool want = false;
+                    parseStatusJson(respBody, cnt, want);
+                    if(cnt >= 0) spectators.store(cnt);
+                    if(want) wantState.store(true);
+                }
+                inpCopy.clear();
             }
         }
-        closeSock();
+        http.close();
     }
 };
 SpectateStreamer g_spectateStreamer;
+
+struct SpectateReceiver {
+    std::atomic<bool> running{false};
+    std::atomic<bool> streamEnded{false};
+    std::mutex mtx;
+    std::thread worker;
+    std::string serverHost;
+    std::string p1Encoded;
+    std::string viewerEncoded;
+
+    bool hasPendingState = false;
+    uint32_t pendingStateFrame = 0;
+    std::vector<uint8_t> pendingStateRaw;
+    std::deque<SpectateInputRec> inputQueue;
+
+    // Main-thread playback state
+    bool synced = false;
+    bool bufferingDone = false;
+    uint32_t currentFrame = 0;
+    uint64 emptySinceMs = 0;
+
+    void threadMain() {
+        KeepAliveHttp http;
+        std::vector<uint8_t> body;
+        int64_t since = -1;
+        bool gotInitialState = false;
+
+        while(running.load()) {
+            if(!gotInitialState) {
+                std::string path = "/api/spectate/state?p1=" + p1Encoded + "&viewer=" + viewerEncoded;
+                std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
+                int st = 0;
+                if(http.request(serverHost, req, nullptr, 0, st, body) && st == 200 && body.size() > 8) {
+                    uint32_t sframe = spectateReadLe32(body.data());
+                    uint32_t rawLen = spectateReadLe32(body.data() + 4);
+                    if(rawLen > 0 && rawLen <= 8 * 1024 * 1024) {
+                        std::vector<uint8_t> raw(rawLen);
+                        uLongf outLen = (uLongf)rawLen;
+                        if(uncompress(raw.data(), &outLen, body.data() + 8, (uLong)(body.size() - 8)) == Z_OK && outLen == rawLen) {
+                            {
+                                std::lock_guard<std::mutex> lk(mtx);
+                                pendingStateFrame = sframe;
+                                pendingStateRaw.swap(raw);
+                                hasPendingState = true;
+                                inputQueue.clear();
+                            }
+                            since = (int64_t)sframe - 1;
+                            gotInitialState = true;
+                            continue;
+                        }
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                continue;
+            }
+
+            std::string path = "/api/spectate/inputs?p1=" + p1Encoded + "&viewer=" + viewerEncoded + "&since=" + std::to_string(since);
+            std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
+            int st = 0;
+            if(!http.request(serverHost, req, nullptr, 0, st, body)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                continue;
+            }
+            if(st == 200 && (body.size() % 8) == 0 && !body.empty()) {
+                std::lock_guard<std::mutex> lk(mtx);
+                for(size_t off = 0; off < body.size(); off += 8) {
+                    SpectateInputRec rec;
+                    rec.frame = spectateReadLe32(body.data() + off + 0);
+                    rec.p1 = spectateReadLe16(body.data() + off + 4);
+                    rec.p2 = spectateReadLe16(body.data() + off + 6);
+                    if((int64_t)rec.frame > since) {
+                        inputQueue.push_back(rec);
+                        since = (int64_t)rec.frame;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            } else if(st == 204) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            } else if(st == 404) {
+                streamEnded.store(true);
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
+        }
+        http.close();
+    }
+};
+SpectateReceiver g_spectateReceiver;
+
 } // namespace
 
 auto spectateStreamerStart(const string& host, const string& p1Name) -> void {
     g_spectateStreamer.running.store(false);
     g_spectateStreamer.cv.notify_all();
     if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
-    g_spectateStreamer.serverHost = (const char*)host;
-    g_spectateStreamer.p1Encoded = SpectateStreamer::urlEncode((const char*)p1Name);
-    g_spectateStreamer.spectators.store(0);
-    g_spectateStreamer.hasNewFrame = false;
-    g_spectateStreamer.seq = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
+        g_spectateStreamer.serverHost = (const char*)host;
+        g_spectateStreamer.p1Encoded = spectateUrlEncode((const char*)p1Name);
+        g_spectateStreamer.spectators.store(0);
+        g_spectateStreamer.wantState.store(false);
+        g_spectateStreamer.latestFrame = -1;
+        g_spectateStreamer.nextFlushFrame = 0;
+        g_spectateStreamer.pendingStateFrame = -1;
+        g_spectateStreamer.pendingStateRaw.clear();
+        g_spectateStreamer.hasReadyState = false;
+        g_spectateStreamer.readyStateRaw.clear();
+        g_spectateStreamer.confirmedInputs.clear();
+        for(auto& r : g_spectateStreamer.ring) r = {};
+    }
     g_spectateStreamer.running.store(true);
     g_spectateStreamer.worker = std::thread([] { g_spectateStreamer.threadMain(); });
 }
@@ -1323,40 +1525,187 @@ auto spectateStreamerStop() -> void {
     g_spectateStreamer.cv.notify_all();
     if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
 }
-#endif
 
-auto Program::netplayCaptureSpectateFrame(const uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
-#ifdef _WIN32
-    if(!output || !g_spectateStreamer.running.load() || g_spectateStreamer.spectators.load() <= 0) return;
-    const uint64 nowMs = chrono::millisecond();
-    if(nowMs - g_spectateStreamer.lastCaptureMs < 33) return;
-    g_spectateStreamer.lastCaptureMs = nowMs;
+auto spectateReceiverStop() -> void {
+    g_spectateReceiver.running.store(false);
+    if(g_spectateReceiver.worker.joinable()) g_spectateReceiver.worker.join();
+}
 
-    const uint stepX = (width > 256) ? (width / 256) : 1;
-    const uint stepY = (height > 240) ? (height / 240) : 1;
-    const uint outW = width / stepX;
-    const uint outH = height / stepY;
-    const uint stride = pitchBytes >> 2;
+auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollingBack) -> void {
+    if(!g_spectateStreamer.running.load() || g_spectateStreamer.spectators.load() <= 0) return;
 
-    std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
-    g_spectateStreamer.rgb565.resize((size_t)outW * outH);
-    uint16_t* dst = g_spectateStreamer.rgb565.data();
-    for(uint y = 0; y < outH; ++y) {
-        const uint32_t* row = output + (y * stepY) * stride;
-        for(uint x = 0; x < outW; ++x) {
-            const uint32_t p = row[x * stepX];
-            const uint16_t r = (uint16_t)(((p >> 16) & 0xFFu) >> 3);
-            const uint16_t g = (uint16_t)(((p >>  8) & 0xFFu) >> 2);
-            const uint16_t b = (uint16_t)(((p >>  0) & 0xFFu) >> 3);
-            dst[y * outW + x] = (uint16_t)((r << 11) | (g << 5) | b);
+    std::vector<uint8_t> capturedState;
+    bool needCapture = g_spectateStreamer.wantState.load() && !rollingBack;
+    if(needCapture) {
+        std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
+        if(g_spectateStreamer.pendingStateFrame >= 0 || g_spectateStreamer.hasReadyState) {
+            needCapture = false;
         }
     }
-    g_spectateStreamer.width = outW;
-    g_spectateStreamer.height = outH;
-    g_spectateStreamer.seq++;
-    g_spectateStreamer.hasNewFrame = true;
-    g_spectateStreamer.cv.notify_one();
-#else
-    (void)output; (void)pitchBytes; (void)width; (void)height;
-#endif
+    if(needCapture) {
+        auto ser = emulator->serialize(0);
+        if(ser.size() > 0) {
+            capturedState.assign(ser.data(), ser.data() + ser.size());
+        }
+    }
+
+    std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
+    if(rollingBack && g_spectateStreamer.pendingStateFrame >= 0 && (int64_t)frame <= g_spectateStreamer.pendingStateFrame) {
+        g_spectateStreamer.pendingStateFrame = -1;
+        g_spectateStreamer.pendingStateRaw.clear();
+    }
+    if(!capturedState.empty() && g_spectateStreamer.pendingStateFrame < 0) {
+        g_spectateStreamer.pendingStateFrame = (int64_t)frame;
+        g_spectateStreamer.pendingStateRaw.swap(capturedState);
+    }
+
+    SpectateInputRec& slot = g_spectateStreamer.ring[frame % SpectateStreamer::RingSize];
+    slot.frame = frame;
+    slot.p1 = b1;
+    slot.p2 = b2;
+    if((int64_t)frame > g_spectateStreamer.latestFrame) {
+        g_spectateStreamer.latestFrame = (int64_t)frame;
+    }
+
+    const int64_t confirmCutoff = g_spectateStreamer.latestFrame - 8;
+    if(g_spectateStreamer.nextFlushFrame < confirmCutoff - 64) {
+        g_spectateStreamer.nextFlushFrame = confirmCutoff - 64;
+        if(g_spectateStreamer.nextFlushFrame < 0) g_spectateStreamer.nextFlushFrame = 0;
+    }
+    while(g_spectateStreamer.nextFlushFrame <= confirmCutoff) {
+        const SpectateInputRec& r = g_spectateStreamer.ring[g_spectateStreamer.nextFlushFrame % SpectateStreamer::RingSize];
+        if((int64_t)r.frame == g_spectateStreamer.nextFlushFrame) {
+            g_spectateStreamer.confirmedInputs.push_back(r);
+        }
+        g_spectateStreamer.nextFlushFrame++;
+    }
+
+    if(g_spectateStreamer.pendingStateFrame >= 0 && g_spectateStreamer.latestFrame >= g_spectateStreamer.pendingStateFrame + 8) {
+        g_spectateStreamer.readyStateFrame = g_spectateStreamer.pendingStateFrame;
+        g_spectateStreamer.readyStateRaw.swap(g_spectateStreamer.pendingStateRaw);
+        g_spectateStreamer.hasReadyState = true;
+        g_spectateStreamer.pendingStateFrame = -1;
+        g_spectateStreamer.wantState.store(false);
+    }
+
+    if(g_spectateStreamer.hasReadyState || g_spectateStreamer.confirmedInputs.size() >= 3) {
+        g_spectateStreamer.cv.notify_one();
+    }
 }
+
+auto spectateRunFrame(Program& prog) -> void {
+    std::vector<uint8_t> stateToLoad;
+    uint32_t stateFrame = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
+        if(g_spectateReceiver.hasPendingState) {
+            g_spectateReceiver.hasPendingState = false;
+            stateFrame = g_spectateReceiver.pendingStateFrame;
+            stateToLoad.swap(g_spectateReceiver.pendingStateRaw);
+        }
+    }
+    if(!stateToLoad.empty()) {
+        serializer s(stateToLoad.data(), stateToLoad.size());
+        emulator->unserialize(s);
+        g_spectateReceiver.synced = true;
+        g_spectateReceiver.bufferingDone = false;
+        g_spectateReceiver.currentFrame = stateFrame;
+        g_spectateReceiver.emptySinceMs = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
+            while(!g_spectateReceiver.inputQueue.empty() && g_spectateReceiver.inputQueue.front().frame < stateFrame) {
+                g_spectateReceiver.inputQueue.pop_front();
+            }
+        }
+        prog.showMessage("Live Spectate: Synced!");
+    }
+
+    if(!g_spectateReceiver.synced) {
+        audio.clear();
+        prog.viewportRefresh();
+        usleep(16 * 1000);
+        return;
+    }
+
+    std::vector<SpectateInputRec> toRun;
+    {
+        std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
+        if(!g_spectateReceiver.bufferingDone) {
+            if(g_spectateReceiver.inputQueue.size() < 6) {
+                audio.clear();
+                prog.viewportRefresh();
+                usleep(16 * 1000);
+                return;
+            }
+            g_spectateReceiver.bufferingDone = true;
+        }
+        int steps = (g_spectateReceiver.inputQueue.size() > 24) ? 2 : 1;
+        while(steps-- > 0 && !g_spectateReceiver.inputQueue.empty()) {
+            toRun.push_back(g_spectateReceiver.inputQueue.front());
+            g_spectateReceiver.inputQueue.pop_front();
+        }
+    }
+
+    if(toRun.empty()) {
+        const uint64 nowMs = chrono::millisecond();
+        if(g_spectateReceiver.emptySinceMs == 0) g_spectateReceiver.emptySinceMs = nowMs;
+        if(g_spectateReceiver.streamEnded.load() && (nowMs - g_spectateReceiver.emptySinceMs) > 2000) {
+            prog.showMessage("Match Ended - Stream Closed");
+            prog.netplay.disconnected = true;
+            prog.netplay.disconnectReason = 2;
+            prog.netplay.disconnectTimeMs = nowMs;
+            return;
+        }
+        g_spectateReceiver.bufferingDone = false;
+        audio.clear();
+        prog.viewportRefresh();
+        usleep(16 * 1000);
+        return;
+    }
+
+    g_spectateReceiver.emptySinceMs = 0;
+    for(const auto& rec : toRun) {
+        prog.netplay.inputs[0].u.value = (int16)rec.p1;
+        prog.netplay.inputs[1].u.value = (int16)rec.p2;
+        if(prog.netplay.inputs[0].u.btn.reset || prog.netplay.inputs[1].u.btn.reset) {
+            emulator->reset();
+        }
+        emulator->run();
+        g_spectateReceiver.currentFrame = rec.frame + 1;
+    }
+}
+
+auto Program::netplaySpectateStart() -> void {
+    spectateReceiverStop();
+    netplayApplyDeterministicSettings();
+    emulator->power();
+    netplay.config.num_players = 2;
+    netplay.inputs.resize(2);
+    netplay.inputs[0].u.value = 0;
+    netplay.inputs[1].u.value = 0;
+    netplay.spectating = true;
+    netplay.disconnected = false;
+    netplay.disconnectReason = 0;
+    netplay.disconnectTimeMs = 0;
+    netplayMode(Netplay::Running);
+
+    {
+        std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
+        g_spectateReceiver.serverHost = (const char*)netplayServerHost;
+        g_spectateReceiver.p1Encoded = spectateUrlEncode(netplayP1Name ? (const char*)netplayP1Name : "PLAYER 1");
+        g_spectateReceiver.viewerEncoded = spectateUrlEncode(netplayViewerName ? (const char*)netplayViewerName : "spectator");
+        g_spectateReceiver.hasPendingState = false;
+        g_spectateReceiver.pendingStateRaw.clear();
+        g_spectateReceiver.inputQueue.clear();
+        g_spectateReceiver.synced = false;
+        g_spectateReceiver.bufferingDone = false;
+        g_spectateReceiver.emptySinceMs = 0;
+    }
+    g_spectateReceiver.streamEnded.store(false);
+    g_spectateReceiver.running.store(true);
+    g_spectateReceiver.worker = std::thread([] { g_spectateReceiver.threadMain(); });
+    showMessage({"Live Spectate: ", netplayP1Name ? netplayP1Name : string{"P1"}, " vs ", netplayP2Name ? netplayP2Name : string{"P2"}});
+}
+#else
+auto Program::netplaySpectateStart() -> void {}
+#endif

@@ -63,6 +63,10 @@ auto nall::main(Arguments arguments) -> void {
       program.netplayConnMode = argument.trimLeft("--netplay-mode=", 1L);
     } else if(argument.beginsWith("--netplay-server=")) {
       program.netplayServerHost = argument.trimLeft("--netplay-server=", 1L);
+    } else if(argument == "--netplay-spectate") {
+      program.netplaySpectateMode = true;
+    } else if(argument.beginsWith("--netplay-viewer=")) {
+      program.netplayViewerName = argument.trimLeft("--netplay-viewer=", 1L);
     } else if(inode::exists(argument)) {
       //game without option
       program.gameQueue.append({"Auto;", argument});
@@ -89,6 +93,8 @@ auto nall::main(Arguments arguments) -> void {
 
   if(program.stressTestEnabled && emulator->loaded()) {
     program.netplayStressStart(program.stressTestPlayers, program.stressTestCheckDistance);
+  } else if(program.netplaySpectateMode && emulator->loaded()) {
+    program.netplaySpectateStart();
   } else if(program.netplayAutoStart && emulator->loaded() && program.netplayPeers) {
     vector<string> spectators;
     program.netplayStart(

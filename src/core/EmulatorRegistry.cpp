@@ -286,8 +286,17 @@ bool EmulatorRegistry::launch_netplay(
     std::string& out_error,
     void** out_process_handle
 ) const {
+    std::string args;
+    if (params.spectate_mode) {
+        args = "\"" + params.rom_path + "\" --netplay-spectate";
+        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + params.p1_name + "\"";
+        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
+        if (!params.server_host.empty()) args += " --netplay-server=" + params.server_host;
+        if (!params.viewer_name.empty()) args += " --netplay-viewer=\"" + params.viewer_name + "\"";
+        return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
+    }
     const std::string& tmpl = params.is_host ? cfg.host_args : cfg.join_args;
-    std::string args = expand_args(tmpl, params);
+    args = expand_args(tmpl, params);
     if (cfg.id == "bsnes") {
         if (!params.p1_name.empty()) args += " --netplay-p1=\"" + params.p1_name + "\"";
         if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
