@@ -502,9 +502,11 @@ void LobbyClient::send_room_chat(const std::string& text) {
     send_json_line(nlohmann::json({{"type", "ROOM_CHAT"}, {"text", text}}).dump());
 }
 
-void LobbyClient::send_room_start() {
+void LobbyClient::send_room_start(int delay_frames) {
     if (!m_connected) return;
-    send_json_line(nlohmann::json({{"type", "ROOM_START"}}).dump());
+    nlohmann::json j = {{"type", "ROOM_START"}};
+    if (delay_frames >= 0) j["delay"] = delay_frames;
+    send_json_line(j.dump());
 }
 
 void LobbyClient::send_room_leave() {

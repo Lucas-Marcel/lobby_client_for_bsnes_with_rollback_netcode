@@ -1466,14 +1466,6 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
             }
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 12.0f));
-
-        // 4. Input Lag Stepper (< X >)
-        ImGui::BeginGroup();
-        ImGui::TextColored(theme.sub, "INPUT LAG (FRAMES)");
-        stepper_box("##delay_step", draft.delay_frames, 0, 7, theme);
-        ImGui::EndGroup();
-
         ImGui::Dummy(ImVec2(0.0f, 18.0f));
         dl->AddLine(
             ImVec2(win_p0.x + 24.0f, ImGui::GetCursorScreenPos().y),

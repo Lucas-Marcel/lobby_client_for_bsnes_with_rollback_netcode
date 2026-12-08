@@ -54,7 +54,7 @@ public:
     void send_host_cancel();
     void send_host_join(const std::string& host_id);
     void send_room_chat(const std::string& text);
-    void send_room_start();
+    void send_room_start(int delay_frames = -1);
     void send_room_leave();
     void send_status(bool available);
     void send_avatar(int avatar_idx);

@@ -566,7 +566,7 @@ void Application::render() {
     lobby_cb.on_start_match_room = [this, ensure_up_to_date]() {
         if (!ensure_up_to_date()) return;
         if (m_lobby_client.is_connected()) {
-            m_lobby_client.send_room_start();
+            m_lobby_client.send_room_start(m_lobby.match_room.delay_frames);
         } else {
             push_system_chat("Preview Mode: Start Match clicked for " + m_lobby.match_room.game + ".");
         }

@@ -168,12 +168,14 @@ void draw_player_row(
         if (clicked) {
             state.challenge_draft.target_player_id = player.id;
             state.challenge_draft.target_player_name = player.name;
+            state.challenge_draft.mode_idx = 0;
             state.active_modal = ModalType::ChallengePlayer;
         }
         if (ImGui::BeginPopupContextItem("player_ctx")) {
             if (ImGui::MenuItem("Challenge Player")) {
                 state.challenge_draft.target_player_id = player.id;
                 state.challenge_draft.target_player_name = player.name;
+                state.challenge_draft.mode_idx = 0;
                 state.active_modal = ModalType::ChallengePlayer;
             }
             ImGui::EndPopup();
@@ -917,11 +919,27 @@ void render_lobby_dashboard(
                 ImGui::Separator();
 
                 ImGui::TextColored(theme.text, "%s", stem.c_str());
-                ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s  (%s • %df)",
+                ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s  (%s)",
                     mr.host_name.c_str(),
                     mr.guest_name.empty() ? "Waiting..." : mr.guest_name.c_str(),
-                    mr.mode.c_str(),
-                    mr.delay_frames);
+                    mr.mode.c_str());
+                if (mr.is_host) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(theme.sub, "• Delay:");
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("-##RoomDelayMinus") && state.match_room.delay_frames > 0) {
+                        state.match_room.delay_frames--;
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::TextColored(theme.text, "%df", state.match_room.delay_frames);
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton("+##RoomDelayPlus") && state.match_room.delay_frames < 7) {
+                        state.match_room.delay_frames++;
+                    }
+                } else {
+                    ImGui::SameLine();
+                    ImGui::TextColored(theme.sub, "• %df", mr.delay_frames);
+                }
 
                 const ImGuiStyle& st = ImGui::GetStyle();
                 const float input_h = ImGui::GetFrameHeight();

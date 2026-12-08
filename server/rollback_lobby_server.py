@@ -629,12 +629,18 @@ class RollbackLobbyServer:
         elif mtype == "ROOM_START":
             guest = self.clients.get(session.room_partner_id)
             if guest:
+                delay_val = session.room_delay
+                if "delay" in msg:
+                    try:
+                        delay_val = max(0, min(8, int(msg["delay"])))
+                    except Exception:
+                        pass
                 await self.start_match_pair(
                     session,
                     guest,
                     session.room_emulator,
                     session.room_game,
-                    session.room_delay,
+                    delay_val,
                     2,
                     session.room_mode,
                 )

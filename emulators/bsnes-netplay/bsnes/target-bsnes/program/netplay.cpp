@@ -852,9 +852,9 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         if(isPrompt) {
             osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, txt, true);
         } else if(txt.beginsWith("HOTKEYS:")) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8FBBF24u, txt, false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFFBBF24u, txt, false);
         } else if(txt.beginsWith("Alt+Enter=") || txt.beginsWith("Backspace=") || txt.beginsWith("F2=")) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8CBD5E1u, txt, false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFF1F5F9u, txt, false);
         } else if(txt.beginsWith(p1Prefix)) {
             osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8FF3C3Cu, p1Name, false);
             osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xD8F1F5F9u, txt.slice(p1Name.size()), false);
