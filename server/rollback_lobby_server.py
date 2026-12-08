@@ -339,6 +339,7 @@ class RollbackLobbyServer:
     async def leave_match_room(self, session: ClientSession, reason_suffix: str = "left the match room."):
         was_host = (session.room_host_id == session.client_id) or bool(session.hosting_game)
         session.hosting_game = ""
+        session.status = "AVAILABLE"
         partner = self.clients.get(session.room_partner_id)
         session.room_partner_id = ""
         session.room_host_id = ""
@@ -346,12 +347,14 @@ class RollbackLobbyServer:
             partner.room_partner_id = ""
             if was_host:
                 partner.room_host_id = ""
+                partner.status = "AVAILABLE"
                 await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} {reason_suffix}"})
             else:
                 partner.hosting_game = partner.room_game
                 partner.hosting_emulator = partner.room_emulator
                 partner.hosting_delay = partner.room_delay
                 partner.hosting_mode = partner.room_mode
+                partner.status = "AWAY"
                 await partner.send({
                     "type": "ROOM_JOINED",
                     "host_id": partner.client_id,
@@ -364,6 +367,7 @@ class RollbackLobbyServer:
                 })
                 await partner.send({"type": "ROOM_CHAT", "sender": "System", "text": f"{session.name} {reason_suffix}"})
         await self.broadcast_open_hosts(session.room)
+        await self.broadcast_player_list(session.room)
 
     async def start_match_pair(
         self,
@@ -550,7 +554,8 @@ class RollbackLobbyServer:
             await self.broadcast_live_matches(session.room)
 
         elif mtype == "STATUS":
-            session.status = str(msg.get("status", "AVAILABLE"))
+            if not (session.hosting_game or session.room_partner_id):
+                session.status = str(msg.get("status", "AVAILABLE"))
             await self.broadcast_player_list(session.room)
 
         elif mtype == "AVATAR":
@@ -561,7 +566,7 @@ class RollbackLobbyServer:
             new_name = str(msg.get("name", "")).strip()[:16]
             if new_name:
                 session.name = new_name
-            if "status" in msg:
+            if "status" in msg and not (session.hosting_game or session.room_partner_id):
                 session.status = str(msg.get("status", "AVAILABLE"))
             if "avatar" in msg:
                 session.avatar = int(msg.get("avatar", 0))
@@ -577,11 +582,11 @@ class RollbackLobbyServer:
             target = self.clients.get(str(msg.get("target_id", "")))
             if not target:
                 return
-            if session.status != "AVAILABLE" or target.status != "AVAILABLE":
+            if session.status != "AVAILABLE" or target.status != "AVAILABLE" or session.hosting_game or session.room_partner_id or target.hosting_game or target.room_partner_id:
                 await session.send({
                     "type": "CHALLENGE_REJECTED",
                     "from_name": target.name,
-                    "reason": f"{target.name} is currently in a match.",
+                    "reason": f"{target.name} is currently unavailable.",
                 })
                 return
             await target.send({
@@ -600,7 +605,7 @@ class RollbackLobbyServer:
             if not challenger:
                 return
             if msg.get("accept", False):
-                if session.status != "AVAILABLE" or challenger.status != "AVAILABLE":
+                if session.status != "AVAILABLE" or challenger.status != "AVAILABLE" or session.hosting_game or session.room_partner_id or challenger.hosting_game or challenger.room_partner_id:
                     await session.send({"type": "CHALLENGE_REJECTED", "from_name": challenger.name, "reason": "Player is no longer available."})
                     await challenger.send({"type": "CHALLENGE_REJECTED", "from_name": session.name, "reason": "Player is no longer available."})
                     return
@@ -625,18 +630,25 @@ class RollbackLobbyServer:
             session.hosting_game = str(msg.get("game", ""))
             session.hosting_delay = int(msg.get("delay", 2))
             session.hosting_mode = str(msg.get("mode", "P2P"))
+            session.status = "AWAY"
             await self.broadcast_open_hosts(session.room)
+            await self.broadcast_player_list(session.room)
 
         elif mtype == "HOST_CANCEL":
             session.hosting_game = ""
+            if not session.room_partner_id:
+                session.status = "AVAILABLE"
             await self.broadcast_open_hosts(session.room)
+            await self.broadcast_player_list(session.room)
 
         elif mtype == "HOST_JOIN":
             if session.status != "AVAILABLE" or session.room_partner_id or session.hosting_game:
                 return
             host = self.clients.get(str(msg.get("host_id", "")))
-            if not host or not host.hosting_game or host.status != "AVAILABLE" or host.room_partner_id:
+            if not host or not host.hosting_game or host.status == "PLAYING" or host.room_partner_id:
                 return
+            host.status = "AWAY"
+            session.status = "AWAY"
             host.room_partner_id = session.client_id
             session.room_partner_id = host.client_id
             host.room_host_id = host.client_id
@@ -659,6 +671,7 @@ class RollbackLobbyServer:
             await host.send(payload)
             await session.send(payload)
             await self.broadcast_open_hosts(session.room)
+            await self.broadcast_player_list(session.room)
 
         elif mtype == "ROOM_CHAT":
             text = str(msg.get("text", "")).strip()
