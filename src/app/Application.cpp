@@ -593,7 +593,8 @@ void Application::render() {
         m_lobby.active_modal = ui::ModalType::IncomingChallenge;
         play_challenge_sound();
     };
-    lobby_cb.on_watch_match = [this](const ui::LiveMatch& match) {
+    lobby_cb.on_watch_match = [this, ensure_up_to_date](const ui::LiveMatch& match) {
+        if (!ensure_up_to_date()) return;
         start_spectate(match);
     };
     lobby_cb.on_send_chat = [this](const std::string& msg) {

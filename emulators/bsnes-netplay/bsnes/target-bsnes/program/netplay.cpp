@@ -1156,19 +1156,7 @@ struct SpectateInputRec {
     uint16_t p2 = 0;
 };
 
-static void spectateLog(const char* fmt, ...) {
-    char path[MAX_PATH] = {};
-    if(GetTempPathA(MAX_PATH, path) == 0) return;
-    strncat(path, "bsnes_spectate.log", MAX_PATH - strlen(path) - 1);
-    FILE* f = fopen(path, "a");
-    if(!f) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fprintf(f, "\n");
-    fclose(f);
-}
+static void spectateLog(const char*, ...) {}
 
 static std::string spectateUrlEncode(const char* s) {
     std::string out;
@@ -1683,7 +1671,7 @@ auto spectateRunFrame(Program& prog) -> void {
             }
             g_spectateReceiver.bufferingDone = true;
         }
-        int steps = (g_spectateReceiver.inputQueue.size() > 24) ? 2 : 1;
+        int steps = (g_spectateReceiver.inputQueue.size() > 24) ? 4 : ((g_spectateReceiver.inputQueue.size() > 14) ? 2 : 1);
         while(steps-- > 0 && !g_spectateReceiver.inputQueue.empty()) {
             toRun.push_back(g_spectateReceiver.inputQueue.front());
             g_spectateReceiver.inputQueue.pop_front();
@@ -1709,16 +1697,16 @@ auto spectateRunFrame(Program& prog) -> void {
 
     if(prog.netplay.inputs.size() < 2) return;
     g_spectateReceiver.emptySinceMs = 0;
+    const bool catchingUp = (toRun.size() > 1);
+    if(catchingUp) prog.mute |= Program::Mute::Always;
+    else prog.mute &= ~Program::Mute::Always;
     for(const auto& rec : toRun) {
-        static uint32_t firstRunLog = 0;
-        if(firstRunLog < 3) spectateLog("pre-run frame=%u p1=%u p2=%u", rec.frame, rec.p1, rec.p2);
         prog.netplay.inputs[0].u.value = (int16)rec.p1;
         prog.netplay.inputs[1].u.value = (int16)rec.p2;
         if(prog.netplay.inputs[0].u.btn.reset || prog.netplay.inputs[1].u.btn.reset) {
             emulator->reset();
         }
         emulator->run();
-        if(firstRunLog < 3) { spectateLog("post-run frame=%u", rec.frame); firstRunLog++; }
         g_spectateReceiver.currentFrame = rec.frame + 1;
     }
     static uint32_t runLogCnt = 0;
