@@ -780,14 +780,14 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
     const uint by0 = (height > boxH + pad) ? (height - boxH - pad) : 0;
     const uint stride = pitchBytes >> 2;
 
-    // Semi-transparent dark backdrop
+    // Semi-transparent backdrop (~38% darken)
     for(uint y = by0; y < min(height, by0 + boxH); ++y) {
         uint32_t* row = output + y * stride;
         for(uint x = bx0; x < min(width, bx0 + boxW); ++x) {
             uint32_t p = row[x];
-            uint32_t r = ((p >> 16) & 255) >> 2;
-            uint32_t g = ((p >>  8) & 255) >> 2;
-            uint32_t b = ((p >>  0) & 255) >> 2;
+            uint32_t r = (((p >> 16) & 255) * 5) >> 3;
+            uint32_t g = (((p >>  8) & 255) * 5) >> 3;
+            uint32_t b = (((p >>  0) & 255) * 5) >> 3;
             row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
@@ -804,15 +804,15 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         const uint maxX = bx0 + boxW;
         const bool isPrompt = netplay.chat.typing && (li + 1 == (uint)lines.size());
         if(isPrompt) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, txt, true);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB438BDF8u, txt, false);
         } else if(txt.beginsWith(p1Prefix)) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFFF3C3Cu, p1Name, true);
-            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xFFF1F5F9u, txt.slice(p1Name.size()), true);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB4FF3C3Cu, p1Name, false);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xB4F1F5F9u, txt.slice(p1Name.size()), false);
         } else if(txt.beginsWith(p2Prefix)) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, p2Name, true);
-            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p2Name.size() * charW, y, 0xFFF1F5F9u, txt.slice(p2Name.size()), true);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB438BDF8u, p2Name, false);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p2Name.size() * charW, y, 0xB4F1F5F9u, txt.slice(p2Name.size()), false);
         } else {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFFF1F5F9u, txt, true);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB4F1F5F9u, txt, false);
         }
     }
 }
@@ -862,16 +862,15 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint padX = 4;
     const uint topPad = 1;
     const uint stride = pitchBytes >> 2;
-    const uint32_t discreteCol = 0x50A7F3D0u; // ~31% opacity (matches players HUD)
+    const uint32_t discreteCol = 0x6CA7F3D0u; // ~42% opacity (matches players HUD)
 
     if(netplay.stats.hudMode == 0) {
         const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
-        const string* rows[3] = {
+        const string* rows[2] = {
             &netplay.stats.strPerf,
-            &netplay.stats.strFt,
             &compactNet
         };
-        for(uint i = 0; i < 3; ++i) {
+        for(uint i = 0; i < 2; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
@@ -879,16 +878,15 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         }
     } else {
         const string fullPing = {"Ping:", netplay.stats.strPing};
-        const string* rows[7] = {
+        const string* rows[6] = {
             &netplay.stats.strPerf,
-            &netplay.stats.strFt,
             &netplay.stats.strMode,
             &fullPing,
             &netplay.stats.strJitter,
             &netplay.stats.strDelay,
             &netplay.stats.strRb
         };
-        for(uint i = 0; i < 7; ++i) {
+        for(uint i = 0; i < 6; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
@@ -1094,7 +1092,7 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
     }
 
     const uint textY = barY0 + padY;
-    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x50FF3C3Cu, p1, false);   // P1 Crimson Red (~31% opacity)
-    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x5022C55Eu, vs, false);   // VS Green (~31% opacity)
-    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x5038BDF8u, p2, false);   // P2 Cyan (~31% opacity)
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x6CFF3C3Cu, p1, false);   // P1 Crimson Red (~42% opacity)
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x6C22C55Eu, vs, false);   // VS Green (~42% opacity)
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x6C38BDF8u, p2, false);   // P2 Cyan (~42% opacity)
 }
