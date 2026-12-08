@@ -929,6 +929,12 @@ uint32_t read_le32(const uint8_t* p) {
 } // namespace
 
 void Application::start_spectate(const ui::LiveMatch& match) {
+    static auto last_launch = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (last_launch != std::chrono::steady_clock::time_point{} &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_launch).count() < 1500) {
+        return;
+    }
     const auto* cfg = m_emulators.find_by_id(match.emulator);
     if (!cfg) {
         push_system_chat("Cannot spectate: emulator '" + match.emulator + "' is not configured.");
@@ -950,6 +956,7 @@ void Application::start_spectate(const ui::LiveMatch& match) {
 
     std::string err;
     if (m_emulators.launch_netplay(*cfg, params, err)) {
+        last_launch = now;
         push_system_chat("Opening bsnes to spectate " + match.p1_name + " vs " + match.p2_name + " (" + match.game + ")...");
     } else {
         push_system_chat("Failed to launch bsnes spectate: " + err);

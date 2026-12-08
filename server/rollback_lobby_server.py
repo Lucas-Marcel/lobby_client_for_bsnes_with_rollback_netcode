@@ -792,10 +792,12 @@ class RollbackLobbyServer:
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
-            if not st.get("state_blob") or (now_ts - st.get("state_ts", 0.0)) > 2.0:
+            if not st.get("state_blob") or (now_ts - st.get("state_ts", 0.0)) > 1.5:
                 st["want_state"] = True
-            if not st.get("state_blob") or (now_ts - st.get("last_update", 0.0)) > 10.0:
                 await send_http("404 Not Found", "text/plain", b"Waiting for state")
+                return keep_alive
+            if (now_ts - st.get("last_update", 0.0)) > 10.0:
+                await send_http("404 Not Found", "text/plain", b"Stream ended")
                 return keep_alive
             pkt = struct.pack("<I", int(st["state_frame"])) + st["state_blob"]
             await send_http("200 OK", "application/octet-stream", pkt)

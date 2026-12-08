@@ -1581,7 +1581,7 @@ auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollin
         g_spectateStreamer.latestFrame = (int64_t)frame;
     }
 
-    const int64_t confirmCutoff = g_spectateStreamer.latestFrame - 8;
+    const int64_t confirmCutoff = g_spectateStreamer.latestFrame - 4;
     if(g_spectateStreamer.nextFlushFrame < confirmCutoff - 64) {
         g_spectateStreamer.nextFlushFrame = confirmCutoff - 64;
         if(g_spectateStreamer.nextFlushFrame < 0) g_spectateStreamer.nextFlushFrame = 0;
@@ -1594,7 +1594,7 @@ auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollin
         g_spectateStreamer.nextFlushFrame++;
     }
 
-    if(g_spectateStreamer.pendingStateFrame >= 0 && g_spectateStreamer.latestFrame >= g_spectateStreamer.pendingStateFrame + 8) {
+    if(g_spectateStreamer.pendingStateFrame >= 0 && g_spectateStreamer.latestFrame >= g_spectateStreamer.pendingStateFrame + 4) {
         g_spectateStreamer.readyStateFrame = g_spectateStreamer.pendingStateFrame;
         g_spectateStreamer.readyStateRaw.swap(g_spectateStreamer.pendingStateRaw);
         g_spectateStreamer.hasReadyState = true;
@@ -1663,7 +1663,7 @@ auto spectateRunFrame(Program& prog) -> void {
     {
         std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
         if(!g_spectateReceiver.bufferingDone) {
-            if(g_spectateReceiver.inputQueue.size() < 6) {
+            if(g_spectateReceiver.inputQueue.size() < 4) {
                 audio.clear();
                 prog.viewportRefresh();
                 usleep(16 * 1000);
@@ -1671,7 +1671,7 @@ auto spectateRunFrame(Program& prog) -> void {
             }
             g_spectateReceiver.bufferingDone = true;
         }
-        int steps = (g_spectateReceiver.inputQueue.size() > 24) ? 4 : ((g_spectateReceiver.inputQueue.size() > 14) ? 2 : 1);
+        int steps = (g_spectateReceiver.inputQueue.size() > 16) ? 6 : ((g_spectateReceiver.inputQueue.size() > 8) ? 2 : 1);
         while(steps-- > 0 && !g_spectateReceiver.inputQueue.empty()) {
             toRun.push_back(g_spectateReceiver.inputQueue.front());
             g_spectateReceiver.inputQueue.pop_front();
@@ -1697,10 +1697,11 @@ auto spectateRunFrame(Program& prog) -> void {
 
     if(prog.netplay.inputs.size() < 2) return;
     g_spectateReceiver.emptySinceMs = 0;
-    const bool catchingUp = (toRun.size() > 1);
-    if(catchingUp) prog.mute |= Program::Mute::Always;
-    else prog.mute &= ~Program::Mute::Always;
-    for(const auto& rec : toRun) {
+    prog.mute &= ~Program::Mute::Always;
+    for(size_t i = 0; i < toRun.size(); ++i) {
+        const auto& rec = toRun[i];
+        const bool skipPresent = (i + 1 < toRun.size());
+        emulator->setRunAhead(skipPresent);
         prog.netplay.inputs[0].u.value = (int16)rec.p1;
         prog.netplay.inputs[1].u.value = (int16)rec.p2;
         if(prog.netplay.inputs[0].u.btn.reset || prog.netplay.inputs[1].u.btn.reset) {
@@ -1709,6 +1710,7 @@ auto spectateRunFrame(Program& prog) -> void {
         emulator->run();
         g_spectateReceiver.currentFrame = rec.frame + 1;
     }
+    emulator->setRunAhead(false);
     static uint32_t runLogCnt = 0;
     if((runLogCnt++ % 120) == 0) {
         spectateLog("ran frame=%u q=%zu", g_spectateReceiver.currentFrame, toRun.size());
@@ -1759,6 +1761,7 @@ auto Program::netplaySpectateStart() -> void {
     netplay.disconnected = false;
     netplay.disconnectReason = 0;
     netplay.disconnectTimeMs = 0;
+    program.mute &= ~Program::Mute::Always;
     netplayMode(Netplay::Running);
 
     {
