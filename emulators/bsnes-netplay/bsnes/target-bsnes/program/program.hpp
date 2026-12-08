@@ -150,6 +150,7 @@ struct Program : Lock, Emulator::Platform {
     struct ChatMsg {
       string text;
       uint64 timeMs = 0;
+      uint64 durationMs = 7000;
     };
     struct Chat {
       bool typing = false;

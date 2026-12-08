@@ -119,6 +119,12 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
 
     netplayMode(Netplay::Running);
 
+    const uint64 hintStartMs = chrono::millisecond();
+    netplay.chat.messages.append({"HOTKEYS: T=Chat  F1=Reset", hintStartMs, 20000});
+    netplay.chat.messages.append({"Alt+Enter=Fullscreen  +/-=Vol", hintStartMs, 20000});
+    netplay.chat.messages.append({"Backspace=Stats  Tab=Players", hintStartMs, 20000});
+    netplay.chat.messages.append({"F2=Stats Detail", hintStartMs, 20000});
+
 #ifdef _WIN32
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
@@ -453,8 +459,8 @@ auto Program::netplayPollChat() -> void {
                 }
                 continue;
             }
-            netplay.chat.messages.append({msg, chrono::millisecond()});
-            if(netplay.chat.messages.size() > 8) {
+            netplay.chat.messages.append({msg, chrono::millisecond(), 7000});
+            if(netplay.chat.messages.size() > 10) {
                 netplay.chat.messages.removeLeft();
             }
         }
@@ -750,7 +756,7 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
 
     bool anyRecent = false;
     for(auto& m : netplay.chat.messages) {
-        if(nowMs - m.timeMs <= 7000) {
+        if(nowMs - m.timeMs <= m.durationMs) {
             anyRecent = true;
             break;
         }
@@ -763,12 +769,13 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         }
         lines.append(string{"Say: ", netplay.chat.input, "_"});
     } else if(anyRecent) {
-        const uint total = (uint)netplay.chat.messages.size();
-        const uint startIdx = (total > 4) ? (total - 4) : 0;
-        for(uint i = 0; i < total; ++i) {
-            if(i >= startIdx || nowMs - netplay.chat.messages[i].timeMs <= 7000) {
-                lines.append(netplay.chat.messages[i].text);
+        for(auto& m : netplay.chat.messages) {
+            if(nowMs - m.timeMs <= m.durationMs) {
+                lines.append(m.text);
             }
+        }
+        while(lines.size() > 6) {
+            lines.removeLeft();
         }
     }
     if(lines.size() == 0) return;
@@ -809,14 +816,18 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
         const bool isPrompt = netplay.chat.typing && (li + 1 == (uint)lines.size());
         if(isPrompt) {
             osdDrawText3x5(output, stride, maxX, height, x0, y, 0xFF38BDF8u, txt, true);
+        } else if(txt.beginsWith("HOTKEYS:")) {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8FBBF24u, txt, false);
+        } else if(txt.beginsWith("Alt+Enter=") || txt.beginsWith("Backspace=") || txt.beginsWith("F2=")) {
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8CBD5E1u, txt, false);
         } else if(txt.beginsWith(p1Prefix)) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB4FF3C3Cu, p1Name, false);
-            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xB4F1F5F9u, txt.slice(p1Name.size()), false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8FF3C3Cu, p1Name, false);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p1Name.size() * charW, y, 0xD8F1F5F9u, txt.slice(p1Name.size()), false);
         } else if(txt.beginsWith(p2Prefix)) {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB438BDF8u, p2Name, false);
-            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p2Name.size() * charW, y, 0xB4F1F5F9u, txt.slice(p2Name.size()), false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD838BDF8u, p2Name, false);
+            osdDrawText3x5(output, stride, maxX, height, x0 + (uint)p2Name.size() * charW, y, 0xD8F1F5F9u, txt.slice(p2Name.size()), false);
         } else {
-            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xB4F1F5F9u, txt, false);
+            osdDrawText3x5(output, stride, maxX, height, x0, y, 0xD8F1F5F9u, txt, false);
         }
     }
 }
@@ -866,7 +877,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint padX = 4;
     const uint topPad = 1;
     const uint stride = pitchBytes >> 2;
-    const uint32_t discreteCol = 0x6CA7F3D0u; // ~42% opacity (matches players HUD)
+    const uint32_t discreteCol = 0x88A7F3D0u; // ~53% opacity (matches players HUD)
 
     if(netplay.stats.hudMode == 0) {
         const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
@@ -1096,7 +1107,7 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
     }
 
     const uint textY = barY0 + padY;
-    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x6CFF3C3Cu, p1, false);   // P1 Crimson Red (~42% opacity)
-    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x6C22C55Eu, vs, false);   // VS Green (~42% opacity)
-    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x6C38BDF8u, p2, false);   // P2 Cyan (~42% opacity)
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x88FF3C3Cu, p1, false);   // P1 Crimson Red (~53% opacity)
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x8822C55Eu, vs, false);   // VS Green (~53% opacity)
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x8838BDF8u, p2, false);   // P2 Cyan (~53% opacity)
 }
