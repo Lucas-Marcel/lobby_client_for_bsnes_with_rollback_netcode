@@ -922,21 +922,57 @@ void render_lobby_dashboard(
                 ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s",
                     mr.host_name.c_str(),
                     mr.guest_name.empty() ? "Waiting..." : mr.guest_name.c_str());
-                ImGui::TextColored(theme.sub, "Mode: %s  •  Delay:", mr.mode.c_str());
-                if (mr.is_host) {
-                    ImGui::SameLine(0.0f, 6.0f);
-                    if (ImGui::SmallButton("-##RoomDelayMinus") && state.match_room.delay_frames > 0) {
-                        state.match_room.delay_frames--;
+                {
+                    const float sh = 26.0f;
+                    const float text_h = ImGui::GetTextLineHeight();
+                    const float y_off = std::max(0.0f, (sh - text_h) * 0.5f);
+                    const float base_y = ImGui::GetCursorPosY();
+                    ImGui::SetCursorPosY(base_y + y_off);
+                    ImGui::TextColored(theme.sub, "Mode: %s  •  Delay:", mr.mode.c_str());
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (mr.is_host) {
+                        ImGui::SetCursorPosY(base_y);
+                        ImDrawList* rdl = ImGui::GetWindowDrawList();
+                        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+                        const float sw = 104.0f;
+                        const float btn_w = 30.0f;
+                        rdl->AddRectFilled(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.panel_bg), 8.0f);
+                        rdl->AddRect(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.border), 8.0f);
+
+                        ImGui::PushID("##RoomDelayStep");
+                        if (ImGui::InvisibleButton("##dec", ImVec2(btn_w, sh)) && state.match_room.delay_frames > 0) {
+                            state.match_room.delay_frames--;
+                        }
+                        const bool dec_hov = ImGui::IsItemHovered();
+                        if (dec_hov) {
+                            rdl->AddRectFilled(sp0, ImVec2(sp0.x + btn_w, sp0.y + sh), to_imu32(theme.hover_bg), 8.0f);
+                        }
+                        const ImVec2 lts = ImGui::CalcTextSize("<");
+                        rdl->AddText(ImVec2(sp0.x + (btn_w - lts.x) * 0.5f, sp0.y + (sh - lts.y) * 0.5f - 1.0f),
+                            dec_hov ? to_imu32(theme.text) : to_imu32(theme.sub), "<");
+
+                        char val_buf[16];
+                        std::snprintf(val_buf, sizeof(val_buf), "%df", state.match_room.delay_frames);
+                        const ImVec2 vts = ImGui::CalcTextSize(val_buf);
+                        rdl->AddText(ImVec2(sp0.x + (sw - vts.x) * 0.5f, sp0.y + (sh - vts.y) * 0.5f - 1.0f),
+                            to_imu32(theme.text), val_buf);
+
+                        ImGui::SameLine(0.0f, sw - btn_w * 2.0f);
+                        if (ImGui::InvisibleButton("##inc", ImVec2(btn_w, sh)) && state.match_room.delay_frames < 7) {
+                            state.match_room.delay_frames++;
+                        }
+                        const bool inc_hov = ImGui::IsItemHovered();
+                        if (inc_hov) {
+                            rdl->AddRectFilled(ImVec2(sp0.x + sw - btn_w, sp0.y), ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.hover_bg), 8.0f);
+                        }
+                        const ImVec2 rts = ImGui::CalcTextSize(">");
+                        rdl->AddText(ImVec2(sp0.x + sw - btn_w + (btn_w - rts.x) * 0.5f, sp0.y + (sh - rts.y) * 0.5f - 1.0f),
+                            inc_hov ? to_imu32(theme.text) : to_imu32(theme.sub), ">");
+                        ImGui::PopID();
+                    } else {
+                        ImGui::SetCursorPosY(base_y + y_off);
+                        ImGui::TextColored(theme.text, "%df", mr.delay_frames);
                     }
-                    ImGui::SameLine(0.0f, 6.0f);
-                    ImGui::TextColored(theme.text, "%df", state.match_room.delay_frames);
-                    ImGui::SameLine(0.0f, 6.0f);
-                    if (ImGui::SmallButton("+##RoomDelayPlus") && state.match_room.delay_frames < 7) {
-                        state.match_room.delay_frames++;
-                    }
-                } else {
-                    ImGui::SameLine(0.0f, 6.0f);
-                    ImGui::TextColored(theme.text, "%df", mr.delay_frames);
                 }
 
                 const ImGuiStyle& st = ImGui::GetStyle();
