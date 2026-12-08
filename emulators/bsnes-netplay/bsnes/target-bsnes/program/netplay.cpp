@@ -1569,7 +1569,7 @@ auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollin
         }
     }
     if(needCapture) {
-        auto ser = emulator->serialize(0);
+        auto ser = emulator->serialize(1);
         if(ser.size() > 0) {
             capturedState.assign(ser.data(), ser.data() + ser.size());
         }
@@ -1631,7 +1631,7 @@ auto spectateRunFrame(Program& prog) -> void {
         }
     }
     if(!stateToLoad.empty()) {
-        const uint expectedSize = emulator->serialize(0).size();
+        const uint expectedSize = emulator->serialize(1).size();
         spectateLog("loading state frame=%u size=%zu expected=%u", stateFrame, stateToLoad.size(), expectedSize);
         if(stateToLoad.size() != expectedSize) {
             prog.showMessage("Spectate error: ROM state size mismatch");
@@ -1641,7 +1641,14 @@ auto spectateRunFrame(Program& prog) -> void {
             return;
         }
         serializer s(stateToLoad.data(), stateToLoad.size());
-        emulator->unserialize(s);
+        if(!emulator->unserialize(s)) {
+            spectateLog("unserialize FAILED");
+            prog.showMessage("Spectate error: failed to load state");
+            prog.netplay.disconnected = true;
+            prog.netplay.disconnectReason = 2;
+            prog.netplay.disconnectTimeMs = chrono::millisecond();
+            return;
+        }
         spectateLog("unserialize done");
         g_spectateReceiver.synced = true;
         g_spectateReceiver.bufferingDone = false;
