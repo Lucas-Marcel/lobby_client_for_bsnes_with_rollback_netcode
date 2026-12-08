@@ -919,26 +919,24 @@ void render_lobby_dashboard(
                 ImGui::Separator();
 
                 ImGui::TextColored(theme.text, "%s", stem.c_str());
-                ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s  (%s)",
+                ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s",
                     mr.host_name.c_str(),
-                    mr.guest_name.empty() ? "Waiting..." : mr.guest_name.c_str(),
-                    mr.mode.c_str());
+                    mr.guest_name.empty() ? "Waiting..." : mr.guest_name.c_str());
+                ImGui::TextColored(theme.sub, "Mode: %s  •  Delay:", mr.mode.c_str());
                 if (mr.is_host) {
-                    ImGui::SameLine();
-                    ImGui::TextColored(theme.sub, "• Delay:");
-                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::SameLine(0.0f, 6.0f);
                     if (ImGui::SmallButton("-##RoomDelayMinus") && state.match_room.delay_frames > 0) {
                         state.match_room.delay_frames--;
                     }
-                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::SameLine(0.0f, 6.0f);
                     ImGui::TextColored(theme.text, "%df", state.match_room.delay_frames);
-                    ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::SameLine(0.0f, 6.0f);
                     if (ImGui::SmallButton("+##RoomDelayPlus") && state.match_room.delay_frames < 7) {
                         state.match_room.delay_frames++;
                     }
                 } else {
-                    ImGui::SameLine();
-                    ImGui::TextColored(theme.sub, "• %df", mr.delay_frames);
+                    ImGui::SameLine(0.0f, 6.0f);
+                    ImGui::TextColored(theme.text, "%df", mr.delay_frames);
                 }
 
                 const ImGuiStyle& st = ImGui::GetStyle();

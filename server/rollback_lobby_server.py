@@ -618,12 +618,26 @@ class RollbackLobbyServer:
                     await partner.send(payload)
 
         elif mtype == "ROOM_LEAVE":
+            was_host = bool(session.hosting_game)
             session.hosting_game = ""
             partner = self.clients.get(session.room_partner_id)
             session.room_partner_id = ""
             if partner:
                 partner.room_partner_id = ""
-                await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} left the match room."})
+                if was_host or not partner.hosting_game:
+                    await partner.send({"type": "ROOM_CLOSED", "reason": f"{session.name} left the match room."})
+                else:
+                    await partner.send({
+                        "type": "ROOM_JOINED",
+                        "host_id": partner.client_id,
+                        "host_name": partner.name,
+                        "guest_id": "",
+                        "guest_name": "",
+                        "game": partner.room_game,
+                        "mode": partner.room_mode,
+                        "delay": partner.room_delay,
+                    })
+                    await partner.send({"type": "ROOM_CHAT", "sender": "System", "text": f"{session.name} left the match room."})
             await self.broadcast_open_hosts(session.room)
 
         elif mtype == "ROOM_START":
