@@ -1125,11 +1125,21 @@ void render_lobby_dashboard(
                     ImGui::EndPopup();
                 }
                 if (mhov) {
-                    ImGui::SetTooltip("Double-click to WATCH live match");
+                    if (match.spectators > 0) {
+                        ImGui::SetTooltip("Double-click to WATCH live match (%d watching)", match.spectators);
+                    } else {
+                        ImGui::SetTooltip("Double-click to WATCH live match");
+                    }
                 }
 
+                char spec_buf[16] = {};
+                float count_w = 0.0f;
+                if (match.spectators > 0) {
+                    std::snprintf(spec_buf, sizeof(spec_buf), "%d", match.spectators);
+                    count_w = ImGui::CalcTextSize(spec_buf).x;
+                }
                 const ImVec2 flag_sz(20.0f, 13.0f);
-                const float watch_area_w = 34.0f;
+                const float watch_area_w = (match.spectators > 0) ? (38.0f + count_w) : 10.0f;
                 const float content_w = mw - watch_area_w;
                 const float vs_w = ImGui::CalcTextSize("vs").x;
                 const float vs_cx = mp0.x + content_w * 0.50f;
@@ -1155,17 +1165,23 @@ void render_lobby_dashboard(
                 pdl->AddText(ImVec2(p2_name_x, mp0.y + 3.0f), to_imu32(theme.text), match.p2_name.c_str());
                 pdl->PopClipRect();
 
-                // Watch icon at the far right
-                if (atlas.icon_spectators) {
-                    const ImVec2 wp0(mp0.x + mw - 32.0f, mp0.y + 9.0f);
-                    pdl->AddImage(
-                        reinterpret_cast<ImTextureID>(atlas.icon_spectators),
-                        wp0,
-                        ImVec2(wp0.x + 26.0f, wp0.y + 26.0f),
-                        ImVec2(0.0f, 0.0f),
-                        ImVec2(1.0f, 1.0f),
-                        mhov ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 225)
-                    );
+                // Spectator icon + viewer count on the far right (shown when someone is watching)
+                if (match.spectators > 0) {
+                    const float count_x = mp0.x + mw - 10.0f - count_w;
+                    const float count_y = mp0.y + (mh - ImGui::GetTextLineHeight()) * 0.5f;
+                    pdl->AddText(ImVec2(count_x, count_y), to_imu32(theme.accent), spec_buf);
+                    if (atlas.icon_spectators) {
+                        const float icon_sz = 22.0f;
+                        const ImVec2 wp0(count_x - 4.0f - icon_sz, mp0.y + (mh - icon_sz) * 0.5f);
+                        pdl->AddImage(
+                            reinterpret_cast<ImTextureID>(atlas.icon_spectators),
+                            wp0,
+                            ImVec2(wp0.x + icon_sz, wp0.y + icon_sz),
+                            ImVec2(0.0f, 0.0f),
+                            ImVec2(1.0f, 1.0f),
+                            mhov ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 225)
+                        );
+                    }
                 }
 
                 char sub_buf[128];

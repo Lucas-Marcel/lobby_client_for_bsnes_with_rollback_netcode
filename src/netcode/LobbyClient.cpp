@@ -382,6 +382,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             m.emulator   = item.value("emulator", "bsnes");
             m.game       = item.value("game", "");
             m.format     = item.value("format", "FT2");
+            m.spectators = item.value("spectators", 0);
             state.live_matches.push_back(std::move(m));
         }
     } else if (type == "CHALLENGE_INCOMING") {

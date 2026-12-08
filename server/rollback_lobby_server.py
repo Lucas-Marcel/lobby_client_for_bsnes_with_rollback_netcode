@@ -304,12 +304,21 @@ class RollbackLobbyServer:
         await self.broadcast_room(room, {"type": "OPEN_HOSTS", "hosts": hosts})
 
     async def broadcast_live_matches(self, room: str):
+        now_ts = time.time()
         matches = []
         for cid in list(self.rooms.get(room, ())):
             s = self.clients.get(cid)
             if s and not s.is_relay_node and s.status == "PLAYING" and s.is_match_p1 and s.opponent_id:
                 opp = self.clients.get(s.opponent_id)
                 if opp:
+                    spec_count = 0
+                    st = self.live_streams.get(s.name.lower())
+                    if st:
+                        specs = st.setdefault("spectators", {})
+                        for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
+                            del specs[k]
+                        spec_count = len(specs)
+                        st["last_broadcast_spec"] = spec_count
                     matches.append({
                         "id": f"{s.client_id}_{opp.client_id}",
                         "p1_name": s.name,
@@ -319,8 +328,21 @@ class RollbackLobbyServer:
                         "emulator": s.match_emulator,
                         "game": s.match_game,
                         "format": f"FT{s.match_format}" if s.match_format in (2, 3) else "Free",
+                        "spectators": spec_count,
                     })
         await self.broadcast_room(room, {"type": "LIVE_MATCHES", "matches": matches})
+
+    async def notify_spectator_count_if_changed(self, p1_key: str, st: dict):
+        cur_cnt = len(st.get("spectators", {}))
+        if cur_cnt == st.get("last_broadcast_spec", 0):
+            return
+        st["last_broadcast_spec"] = cur_cnt
+        rooms_to_notify = set()
+        for s in list(self.clients.values()):
+            if not s.is_relay_node and s.status == "PLAYING" and s.is_match_p1 and s.name.lower() == p1_key:
+                rooms_to_notify.add(s.room)
+        for r in rooms_to_notify:
+            await self.broadcast_live_matches(r)
 
     def remove_matches_for_client(self, client_id: str):
         kept = []
@@ -833,6 +855,7 @@ class RollbackLobbyServer:
             specs = st["spectators"]
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
+            await self.notify_spectator_count_if_changed(p1, st)
             await send_http("200 OK", "application/json", json.dumps({
                 "spectators": len(specs),
                 "want_state": bool(st.get("want_state", False)),
@@ -849,6 +872,7 @@ class RollbackLobbyServer:
                 specs = st["spectators"]
                 for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                     del specs[k]
+                await self.notify_spectator_count_if_changed(p1, st)
                 cnt = len(specs)
                 want = bool(st.get("want_state", False)) or (cnt > 0 and not st.get("state_blob"))
             await send_http("200 OK", "application/json", json.dumps({"spectators": cnt, "want_state": want}).encode("utf-8"))
@@ -869,6 +893,7 @@ class RollbackLobbyServer:
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
+            await self.notify_spectator_count_if_changed(p1, st)
             if not st.get("state_blob") or (now_ts - st.get("state_ts", 0.0)) > 1.5:
                 st["want_state"] = True
                 await send_http("404 Not Found", "text/plain", b"Waiting for state")
@@ -896,6 +921,7 @@ class RollbackLobbyServer:
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
                 del specs[k]
+            await self.notify_spectator_count_if_changed(p1, st)
             if (now_ts - st.get("last_update", 0.0)) > 10.0:
                 await send_http("404 Not Found", "text/plain", b"Stream ended")
                 return keep_alive
@@ -1058,6 +1084,11 @@ class RollbackLobbyServer:
                 self.remove_matches_for_client(m["p1_id"])
             for k in [k for k, st in self.live_streams.items() if (now - st.get("last_update", 0.0)) > 15.0]:
                 del self.live_streams[k]
+            for k, st in list(self.live_streams.items()):
+                specs = st.get("spectators", {})
+                for sk in [sk for sk, ts in specs.items() if (now - ts) > 8.0]:
+                    del specs[sk]
+                await self.notify_spectator_count_if_changed(k, st)
 
     async def stun_poll_loop(self):
         cid_buf = ctypes.create_string_buffer(64)

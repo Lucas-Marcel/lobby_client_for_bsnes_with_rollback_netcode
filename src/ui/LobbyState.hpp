@@ -56,6 +56,7 @@ struct LiveMatch {
     std::string emulator;
     std::string game;
     std::string format = "FT2";
+    int spectators = 0;
 };
 
 struct ReplayEntry {
