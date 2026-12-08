@@ -459,11 +459,17 @@ auto Program::netplayPollChat() -> void {
     };
     // Update edge state for all keys used
     bool tEdge = keyPressedEdge('T');
+    bool f2Edge = keyPressedEdge(VK_F2);
     bool escEdge = keyPressedEdge(VK_ESCAPE);
     bool retEdge = keyPressedEdge(VK_RETURN);
     bool bsEdge = keyPressedEdge(VK_BACK);
 
     if(!netplay.chat.typing) {
+        if(f2Edge) {
+            netplay.stats.hudMode = (netplay.stats.hudMode + 1) % 3;
+            const char* labels[3] = { "Stats HUD: Discrete", "Stats HUD: Detailed", "Stats HUD: Hidden" };
+            showMessage(labels[netplay.stats.hudMode]);
+        }
         // Sync key table while not typing so opening chat doesn't replay old edges
         for(int vk = 0x20; vk <= 0xDF; ++vk) {
             if(vk == 'T' || vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK) continue;
@@ -673,6 +679,7 @@ void osdDrawText3x5(
     uint x0, uint y0, uint32_t col, const string& txt, bool shadow = true
 ) {
     const uint charW = 4;
+    const uint32_t alpha = (col >> 24) & 0xFFu;
     for(uint ci = 0; ci < (uint)txt.size(); ++ci) {
         const uint lx = x0 + ci * charW;
         if(lx + 3 >= width) break;
@@ -687,9 +694,26 @@ void osdDrawText3x5(
                 const uint px = lx + rx;
                 if(px >= width) continue;
                 if(shadow && px + 1 < width && py + 1 < height) {
-                    output[(py + 1) * stride + (px + 1)] = 0xFF000000u;
+                    if(alpha >= 255) {
+                        output[(py + 1) * stride + (px + 1)] = 0xFF000000u;
+                    } else {
+                        uint32_t sp = output[(py + 1) * stride + (px + 1)];
+                        uint32_t sr = ((sp >> 16) & 255) >> 1;
+                        uint32_t sg = ((sp >>  8) & 255) >> 1;
+                        uint32_t sb = ((sp >>  0) & 255) >> 1;
+                        output[(py + 1) * stride + (px + 1)] = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
+                    }
                 }
-                prow[px] = col;
+                if(alpha >= 255) {
+                    prow[px] = col;
+                } else {
+                    const uint32_t bg = prow[px];
+                    const uint32_t inv = 255u - alpha;
+                    const uint32_t r = (((col >> 16) & 255u) * alpha + ((bg >> 16) & 255u) * inv) / 255u;
+                    const uint32_t g = (((col >>  8) & 255u) * alpha + ((bg >>  8) & 255u) * inv) / 255u;
+                    const uint32_t b = (((col >>  0) & 255u) * alpha + ((bg >>  0) & 255u) * inv) / 255u;
+                    prow[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                }
             }
         }
     }
@@ -776,6 +800,7 @@ auto Program::netplayDrawChat(uint32_t* output, uint pitchBytes, uint width, uin
 
 auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
     if(!output || width < 128 || height < 64) return;
+    if(netplay.stats.hudMode == 2) return;
     const uint64 nowMs = chrono::millisecond();
 
     if(nowMs - netplay.stats.lastHudMs >= 500 || !netplay.stats.strPerf) {
@@ -797,12 +822,12 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         }
 
         char buf[64];
-        snprintf(buf, sizeof(buf), "FPS:%.1f", fps);
+        snprintf(buf, sizeof(buf), "%.1f FPS", fps);
         netplay.stats.strPerf = buf;
-        snprintf(buf, sizeof(buf), "FT:%.2fms", avgFt);
+        snprintf(buf, sizeof(buf), "%.2fms", avgFt);
         netplay.stats.strFt = buf;
         netplay.stats.strMode = netplayConnMode ? netplayConnMode : string{"P2P"};
-        snprintf(buf, sizeof(buf), "Ping:%dms", pingMs);
+        snprintf(buf, sizeof(buf), "%dms", pingMs);
         netplay.stats.strPing = buf;
         snprintf(buf, sizeof(buf), "J:%d", jitterMs);
         netplay.stats.strJitter = buf;
@@ -817,22 +842,38 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint charW = 4;
     const uint padX = 4;
     const uint stride = pitchBytes >> 2;
-    const uint32_t greenCol = 0xFF00FF00u;
+    const uint32_t discreteCol = 0x9CA7F3D0u; // ~61% opacity soft mint
 
-    const string* rows[7] = {
-        &netplay.stats.strPerf,
-        &netplay.stats.strFt,
-        &netplay.stats.strMode,
-        &netplay.stats.strPing,
-        &netplay.stats.strJitter,
-        &netplay.stats.strDelay,
-        &netplay.stats.strRb
-    };
-    for(uint i = 0; i < 7; ++i) {
-        const uint w = (uint)rows[i]->size() * charW;
-        const uint x = (width > w + padX) ? (width - w - padX) : 0;
-        const uint y = padX + i * lineH;
-        osdDrawText3x5(output, stride, width, height, x, y, greenCol, *rows[i], true);
+    if(netplay.stats.hudMode == 0) {
+        const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
+        const string* rows[3] = {
+            &netplay.stats.strPerf,
+            &netplay.stats.strFt,
+            &compactNet
+        };
+        for(uint i = 0; i < 3; ++i) {
+            const uint w = (uint)rows[i]->size() * charW;
+            const uint x = (width > w + padX) ? (width - w - padX) : 0;
+            const uint y = padX + i * lineH;
+            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
+        }
+    } else {
+        const string fullPing = {"Ping:", netplay.stats.strPing};
+        const string* rows[7] = {
+            &netplay.stats.strPerf,
+            &netplay.stats.strFt,
+            &netplay.stats.strMode,
+            &fullPing,
+            &netplay.stats.strJitter,
+            &netplay.stats.strDelay,
+            &netplay.stats.strRb
+        };
+        for(uint i = 0; i < 7; ++i) {
+            const uint w = (uint)rows[i]->size() * charW;
+            const uint x = (width > w + padX) ? (width - w - padX) : 0;
+            const uint y = padX + i * lineH;
+            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
+        }
     }
 }
 
