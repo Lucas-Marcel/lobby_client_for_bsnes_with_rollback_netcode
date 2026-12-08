@@ -332,6 +332,19 @@ auto Program::netplayRun() -> bool {
                 }
             }
             memcpy(netplay.inputs.data(), ev->data.adv.inputs, sizeof(Netplay::Buttons) * netplay.config.num_players);
+            bool resetTriggered = false;
+            for(uint i = 0; i < netplay.config.num_players; ++i) {
+                if(netplay.inputs[i].u.btn.reset) {
+                    resetTriggered = true;
+                    break;
+                }
+            }
+            if(resetTriggered) {
+                emulator->reset();
+                if(!ev->data.adv.rolling_back) {
+                    showMessage("Game Reset (Netplay Sync)");
+                }
+            }
             emulator->run();
             break;
         }
@@ -340,6 +353,13 @@ auto Program::netplayRun() -> bool {
 }
 auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {
     localInput.u.value = 0;
+#ifdef _WIN32
+    static bool f1Prev = false;
+    const bool f1Down = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+    const bool f1Edge = focused() && !netplay.chat.typing && f1Down && !f1Prev;
+    f1Prev = f1Down;
+    if(f1Edge) localInput.u.btn.reset = 1;
+#endif
     if(netplay.chat.typing) return;
     if (focused() || inputSettings.allowInput().checked()) {
         inputManager.poll();

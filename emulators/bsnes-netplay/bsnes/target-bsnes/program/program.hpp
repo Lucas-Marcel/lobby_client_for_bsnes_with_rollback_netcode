@@ -125,6 +125,7 @@ struct Program : Lock, Emulator::Platform {
           uint16_t x      : 1;
           uint16_t l      : 1;
           uint16_t r      : 1;
+          uint16_t reset  : 1;
         } btn;
         int16 value;
       } u;
