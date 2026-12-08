@@ -153,6 +153,7 @@ struct Program : Lock, Emulator::Platform {
     };
     struct Chat {
       bool typing = false;
+      bool blockUntilCloseKeyUp = false;
       string input;
       vector<ChatMsg> messages;
       uintptr_t sock = ~uintptr_t(0);

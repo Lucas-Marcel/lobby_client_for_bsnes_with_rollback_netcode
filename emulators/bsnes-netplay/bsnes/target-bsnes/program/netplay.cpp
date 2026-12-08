@@ -361,6 +361,14 @@ auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {
     if(f1Edge) localInput.u.btn.reset = 1;
 #endif
     if(netplay.chat.typing) return;
+#ifdef _WIN32
+    if(netplay.chat.blockUntilCloseKeyUp) {
+        const bool retDown = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+        const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+        if(retDown || escDown) return;
+        netplay.chat.blockUntilCloseKeyUp = false;
+    }
+#endif
     if (focused() || inputSettings.allowInput().checked()) {
         inputManager.poll();
         if (auto mapping = inputManager.mapping(0, 1, Netplay::SnesButton::B)) localInput.u.btn.b = mapping->poll();
@@ -495,6 +503,7 @@ auto Program::netplayPollChat() -> void {
 
     if(escEdge) {
         netplay.chat.typing = false;
+        netplay.chat.blockUntilCloseKeyUp = true;
         netplay.chat.input = "";
         return;
     }
@@ -508,6 +517,7 @@ auto Program::netplayPollChat() -> void {
             sendto((SOCKET)netplay.chat.sock, payload.data(), (int)payload.size(), 0, (sockaddr*)&dst, sizeof(dst));
         }
         netplay.chat.typing = false;
+        netplay.chat.blockUntilCloseKeyUp = true;
         netplay.chat.input = "";
         return;
     }
@@ -852,7 +862,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint padX = 4;
     const uint topPad = 1;
     const uint stride = pitchBytes >> 2;
-    const uint32_t discreteCol = 0x78A7F3D0u; // ~47% opacity (matches players HUD)
+    const uint32_t discreteCol = 0x50A7F3D0u; // ~31% opacity (matches players HUD)
 
     if(netplay.stats.hudMode == 0) {
         const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
@@ -865,7 +875,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
-            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
+            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], false);
         }
     } else {
         const string fullPing = {"Ping:", netplay.stats.strPing};
@@ -882,7 +892,7 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
-            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], true);
+            osdDrawText3x5(output, stride, width, height, x, y, discreteCol, *rows[i], false);
         }
     }
 }
@@ -1071,20 +1081,20 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
     const uint barY0 = 0;
     const uint barY1 = min(height, barY0 + 5 + padY * 2);
 
-    // Subtle translucent backdrop bar (~25% darken)
+    // Subtle translucent backdrop bar (~12.5% darken)
     for(uint py = barY0; py < barY1; ++py) {
         uint32_t* row = output + py * stride;
         for(uint px = barX0; px < barX1; ++px) {
             uint32_t p = row[px];
-            uint32_t r = (((p >> 16) & 255) * 3) >> 2;
-            uint32_t g = (((p >>  8) & 255) * 3) >> 2;
-            uint32_t b = (((p >>  0) & 255) * 3) >> 2;
+            uint32_t r = (((p >> 16) & 255) * 7) >> 3;
+            uint32_t g = (((p >>  8) & 255) * 7) >> 3;
+            uint32_t b = (((p >>  0) & 255) * 7) >> 3;
             row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
 
     const uint textY = barY0 + padY;
-    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x78FF3C3Cu, p1, true);   // P1 Crimson Red (~47% opacity)
-    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x7822C55Eu, vs, true);   // VS Green (~47% opacity)
-    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x7838BDF8u, p2, true);   // P2 Cyan (~47% opacity)
+    osdDrawText3x5(output, stride, width, height, p1X, textY, 0x50FF3C3Cu, p1, false);   // P1 Crimson Red (~31% opacity)
+    osdDrawText3x5(output, stride, width, height, vsX, textY, 0x5022C55Eu, vs, false);   // VS Green (~31% opacity)
+    osdDrawText3x5(output, stride, width, height, p2X, textY, 0x5038BDF8u, p2, false);   // P2 Cyan (~31% opacity)
 }
