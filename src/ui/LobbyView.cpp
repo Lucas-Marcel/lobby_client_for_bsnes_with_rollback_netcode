@@ -1,4 +1,5 @@
 #include "ui/LobbyView.hpp"
+#include "core/AppVersion.hpp"
 
 #include <algorithm>
 #include <array>
@@ -728,6 +729,16 @@ void render_lobby_dashboard(
         ImGui::TextColored(theme.accent, "LIVE LOBBY CHAT");
         ImGui::SameLine();
         ImGui::TextColored(theme.muted, "— %s", state.status_banner.c_str());
+        {
+            char ver_buf[48];
+            std::snprintf(ver_buf, sizeof(ver_buf), "v%s (rev %d)", ROLLBACK_CLIENT_APP_VERSION, ROLLBACK_CLIENT_BUILD_REV);
+            const float vw = ImGui::CalcTextSize(ver_buf).x;
+            const float rx = ImGui::GetWindowWidth() - vw - 12.0f;
+            if (rx > ImGui::GetCursorPosX() + 12.0f) {
+                ImGui::SameLine(rx);
+                ImGui::TextColored(theme.muted, "%s", ver_buf);
+            }
+        }
         ImGui::Separator();
 
         const float input_row_h = 38.0f;
