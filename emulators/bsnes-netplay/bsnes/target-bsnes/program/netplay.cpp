@@ -136,8 +136,6 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
 #endif
 
 #ifdef _WIN32
-    extern auto spectateStreamerStop() -> void;
-    spectateStreamerStop();
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
         netplay.chat.sock = ~uintptr_t(0);

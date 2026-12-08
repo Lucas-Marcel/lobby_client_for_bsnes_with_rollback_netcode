@@ -743,15 +743,20 @@ class RollbackLobbyServer:
             p1 = qparams.get("p1", [""])[0].strip().lower()
             viewer = qparams.get("viewer", ["anon"])[0].strip()[:32] or "anon"
             since = int(qparams.get("since", ["0"])[0])
-            now_ts = time.time()
-            st = self.live_streams.get(p1)
-            if not st or (now_ts - st.get("last_update", 0.0)) > 6.0 or not st.get("frame"):
-                await send_http("404 Not Found", "text/plain", b"Stream ended")
+            if not p1:
+                await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return
+            now_ts = time.time()
+            st = self.live_streams.setdefault(p1, {
+                "w": 0, "h": 0, "seq": 0, "frame": b"", "last_update": 0.0, "spectators": {}
+            })
             specs = st["spectators"]
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 4.0]:
                 del specs[k]
+            if (now_ts - st.get("last_update", 0.0)) > 6.0 or not st.get("frame"):
+                await send_http("404 Not Found", "text/plain", b"Stream ended")
+                return
             if st["seq"] == since:
                 await send_http("204 No Content", "application/octet-stream", b"")
                 return
