@@ -165,23 +165,36 @@ void draw_player_row(
     draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
 
     if (challengeable && !player.is_self) {
-        if (clicked) {
-            state.challenge_draft.target_player_id = player.id;
-            state.challenge_draft.target_player_name = player.name;
-            state.challenge_draft.mode_idx = 0;
-            state.active_modal = ModalType::ChallengePlayer;
+        bool self_busy = state.match_room.active || state.is_hosting;
+        if (!self_busy) {
+            for (const auto& sp : state.players) {
+                if (sp.is_self && sp.status != PlayerStatus::Available) {
+                    self_busy = true;
+                    break;
+                }
+            }
         }
-        if (ImGui::BeginPopupContextItem("player_ctx")) {
-            if (ImGui::MenuItem("Challenge Player")) {
+        if (!self_busy) {
+            if (clicked) {
                 state.challenge_draft.target_player_id = player.id;
                 state.challenge_draft.target_player_name = player.name;
                 state.challenge_draft.mode_idx = 0;
                 state.active_modal = ModalType::ChallengePlayer;
             }
-            ImGui::EndPopup();
-        }
-        if (hovered) {
-            ImGui::SetTooltip("Click to challenge %s", player.name.c_str());
+            if (ImGui::BeginPopupContextItem("player_ctx")) {
+                if (ImGui::MenuItem("Challenge Player")) {
+                    state.challenge_draft.target_player_id = player.id;
+                    state.challenge_draft.target_player_name = player.name;
+                    state.challenge_draft.mode_idx = 0;
+                    state.active_modal = ModalType::ChallengePlayer;
+                }
+                ImGui::EndPopup();
+            }
+            if (hovered) {
+                ImGui::SetTooltip("Click to challenge %s", player.name.c_str());
+            }
+        } else if (hovered) {
+            ImGui::SetTooltip("Leave your match room or finish your match before challenging");
         }
     }
 
