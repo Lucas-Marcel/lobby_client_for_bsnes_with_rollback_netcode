@@ -1663,7 +1663,7 @@ auto spectateRunFrame(Program& prog) -> void {
     {
         std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);
         if(!g_spectateReceiver.bufferingDone) {
-            if(g_spectateReceiver.inputQueue.size() < 12) {
+            if(g_spectateReceiver.inputQueue.size() < 18) {
                 audio.clear();
                 prog.viewportRefresh();
                 usleep(16 * 1000);
@@ -1688,12 +1688,14 @@ auto spectateRunFrame(Program& prog) -> void {
             prog.netplay.disconnectTimeMs = nowMs;
             return;
         }
-        if((nowMs - g_spectateReceiver.emptySinceMs) > 150) {
+        if((nowMs - g_spectateReceiver.emptySinceMs) > 250) {
             g_spectateReceiver.bufferingDone = false;
             audio.clear();
+            prog.viewportRefresh();
+            usleep(16 * 1000);
+        } else {
+            usleep(2 * 1000);
         }
-        prog.viewportRefresh();
-        usleep(8 * 1000);
         return;
     }
 
