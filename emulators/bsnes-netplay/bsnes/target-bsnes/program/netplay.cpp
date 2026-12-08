@@ -1154,6 +1154,20 @@ struct SpectateInputRec {
     uint16_t p2 = 0;
 };
 
+static void spectateLog(const char* fmt, ...) {
+    char path[MAX_PATH] = {};
+    if(GetTempPathA(MAX_PATH, path) == 0) return;
+    strncat(path, "bsnes_spectate.log", MAX_PATH - strlen(path) - 1);
+    FILE* f = fopen(path, "a");
+    if(!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fprintf(f, "\n");
+    fclose(f);
+}
+
 static std::string spectateUrlEncode(const char* s) {
     std::string out;
     if(!s) return out;
@@ -1437,13 +1451,18 @@ struct SpectateReceiver {
                 std::string path = "/api/spectate/state?p1=" + p1Encoded + "&viewer=" + viewerEncoded;
                 std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
                 int st = 0;
-                if(http.request(serverHost, req, nullptr, 0, st, body) && st == 200 && body.size() > 8) {
+                bool ok = http.request(serverHost, req, nullptr, 0, st, body);
+                spectateLog("GET state ok=%d st=%d body=%zu", (int)ok, st, body.size());
+                if(ok && st == 200 && body.size() > 8) {
                     uint32_t sframe = spectateReadLe32(body.data());
                     uint32_t rawLen = spectateReadLe32(body.data() + 4);
+                    spectateLog("state sframe=%u rawLen=%u", sframe, rawLen);
                     if(rawLen > 0 && rawLen <= 8 * 1024 * 1024) {
                         std::vector<uint8_t> raw(rawLen);
                         uLongf outLen = (uLongf)rawLen;
-                        if(uncompress(raw.data(), &outLen, body.data() + 8, (uLong)(body.size() - 8)) == Z_OK && outLen == rawLen) {
+                        int zrc = uncompress(raw.data(), &outLen, body.data() + 8, (uLong)(body.size() - 8));
+                        spectateLog("uncompress rc=%d outLen=%lu", zrc, (unsigned long)outLen);
+                        if(zrc == Z_OK && outLen == rawLen) {
                             {
                                 std::lock_guard<std::mutex> lk(mtx);
                                 pendingStateFrame = sframe;
@@ -1606,6 +1625,7 @@ auto spectateRunFrame(Program& prog) -> void {
     }
     if(!stateToLoad.empty()) {
         const uint expectedSize = emulator->serialize(0).size();
+        spectateLog("loading state frame=%u size=%zu expected=%u", stateFrame, stateToLoad.size(), expectedSize);
         if(stateToLoad.size() != expectedSize) {
             prog.showMessage("Spectate error: ROM state size mismatch");
             prog.netplay.disconnected = true;
@@ -1615,6 +1635,7 @@ auto spectateRunFrame(Program& prog) -> void {
         }
         serializer s(stateToLoad.data(), stateToLoad.size());
         emulator->unserialize(s);
+        spectateLog("unserialize done");
         g_spectateReceiver.synced = true;
         g_spectateReceiver.bufferingDone = false;
         g_spectateReceiver.currentFrame = stateFrame;
@@ -1683,9 +1704,26 @@ auto spectateRunFrame(Program& prog) -> void {
         emulator->run();
         g_spectateReceiver.currentFrame = rec.frame + 1;
     }
+    static uint32_t runLogCnt = 0;
+    if((runLogCnt++ % 120) == 0) {
+        spectateLog("ran frame=%u q=%zu", g_spectateReceiver.currentFrame, toRun.size());
+    }
+}
+
+static LONG WINAPI spectateCrashFilter(EXCEPTION_POINTERS* ep) {
+    if(ep && ep->ExceptionRecord) {
+        uintptr_t base = (uintptr_t)GetModuleHandleA(nullptr);
+        uintptr_t addr = (uintptr_t)ep->ExceptionRecord->ExceptionAddress;
+        spectateLog("CRASH code=0x%08lX addr=0x%p base=0x%p offset=0x%llX",
+            (unsigned long)ep->ExceptionRecord->ExceptionCode,
+            (void*)addr, (void*)base, (unsigned long long)(addr - base));
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 auto Program::netplaySpectateStart() -> void {
+    SetUnhandledExceptionFilter(spectateCrashFilter);
+    spectateLog("netplaySpectateStart host=%s p1=%s", (const char*)netplayServerHost, netplayP1Name ? (const char*)netplayP1Name : "(null)");
     spectateReceiverStop();
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
