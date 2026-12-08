@@ -472,6 +472,9 @@ class RollbackLobbyServer:
     async def handle_message(self, session: ClientSession, msg: dict):
         mtype = msg.get("type", "")
 
+        if mtype == "PING":
+            return
+
         if mtype == "LOGIN":
             session.name = str(msg.get("name", "Player")).strip()[:16] or "Player"
             session.room = str(msg.get("room", "rollback-main"))

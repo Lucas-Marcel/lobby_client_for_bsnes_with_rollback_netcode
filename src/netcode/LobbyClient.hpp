@@ -100,6 +100,7 @@ private:
     std::string m_recv_buf;
     std::chrono::steady_clock::time_point m_last_attempt{};
     std::chrono::steady_clock::time_point m_last_stun{};
+    std::chrono::steady_clock::time_point m_last_tcp_ping{};
     LobbyClientCallbacks m_callbacks;
 };
 

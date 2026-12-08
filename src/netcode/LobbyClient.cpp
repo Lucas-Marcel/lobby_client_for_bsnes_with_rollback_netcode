@@ -163,6 +163,8 @@ void LobbyClient::try_connect(ui::LobbyState& state) {
         return;
     }
 
+    int ka = 1;
+    setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&ka), sizeof(ka));
     u_long nonblock = 1;
     ioctlsocket(sock, FIONBIO, &nonblock);
 
@@ -225,14 +227,21 @@ void LobbyClient::poll(ui::LobbyState& state) {
     }
 
     // Periodic STUN probe / NAT keepalive (2s until confirmed, then 15s)
+    const auto now = std::chrono::steady_clock::now();
     if (!m_in_match && !m_my_id.empty()) {
-        const auto now = std::chrono::steady_clock::now();
         const int stun_interval = m_stun_confirmed ? 15 : 2;
         if (m_last_stun.time_since_epoch().count() == 0 ||
             std::chrono::duration_cast<std::chrono::seconds>(now - m_last_stun).count() >= stun_interval) {
             m_last_stun = now;
             send_stun_probe(state);
         }
+    }
+
+    // Periodic TCP heartbeat (including during matches) so CGNAT/NAT never drops idle TCP
+    if (m_last_tcp_ping.time_since_epoch().count() == 0 ||
+        std::chrono::duration_cast<std::chrono::seconds>(now - m_last_tcp_ping).count() >= 15) {
+        m_last_tcp_ping = now;
+        send_json_line("{\"type\":\"PING\"}");
     }
 
     char buf[4096];
