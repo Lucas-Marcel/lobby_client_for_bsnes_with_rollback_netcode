@@ -70,8 +70,10 @@ std::string current_hhmm() {
 
 std::filesystem::path profile_json_path() {
 #ifdef _WIN32
-    if (const char* appdata = std::getenv("APPDATA")) {
-        return std::filesystem::path(appdata) / "RollbackClient" / "profile.json";
+    char exe_buf[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        return std::filesystem::path(exe_buf).parent_path() / "profile.json";
     }
 #endif
     return std::filesystem::path("profile.json");
