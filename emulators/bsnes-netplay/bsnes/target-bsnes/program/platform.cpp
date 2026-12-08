@@ -229,6 +229,7 @@ auto Program::videoFrame(const uint16* data, uint pitch, uint width, uint height
     filterRender(palette, output, length, (const uint16_t*)data, pitch << 1, width, height);
     if(netplay.mode == Netplay::Running) {
       netplayDrawPlayers((uint32_t*)output, length, filterWidth, filterHeight);
+      netplayDrawSpectators((uint32_t*)output, length, filterWidth, filterHeight);
       netplayDrawStats((uint32_t*)output, length, filterWidth, filterHeight);
       netplayDrawChat((uint32_t*)output, length, filterWidth, filterHeight);
       if(netplay.disconnected) {

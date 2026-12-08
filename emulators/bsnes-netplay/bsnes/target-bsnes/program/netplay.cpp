@@ -133,9 +133,14 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
     netplay.chat.messages.append({"F2=Stats Detail", hintStartMs, 20000});
 
 #ifdef _WIN32
-    if(local == 0 && netplayServerHost) {
-        extern auto spectateStreamerStart(const string& host, const string& p1Name) -> void;
-        spectateStreamerStart(netplayServerHost, netplayP1Name ? netplayP1Name : string{"PLAYER 1"});
+    if(netplayServerHost) {
+        if(local == 0) {
+            extern auto spectateStreamerStart(const string& host, const string& p1Name) -> void;
+            spectateStreamerStart(netplayServerHost, netplayP1Name ? netplayP1Name : string{"PLAYER 1"});
+        } else {
+            extern auto spectateWatcherStart(const string& host, const string& p1Name) -> void;
+            spectateWatcherStart(netplayServerHost, netplayP1Name ? netplayP1Name : string{"PLAYER 1"});
+        }
     }
 #endif
 
@@ -192,8 +197,10 @@ auto Program::netplayStop() -> void {
 #ifdef _WIN32
     extern auto spectateStreamerStop() -> void;
     extern auto spectateReceiverStop() -> void;
+    extern auto spectateWatcherStop() -> void;
     spectateStreamerStop();
     spectateReceiverStop();
+    spectateWatcherStop();
     if(netplay.chat.sock != ~uintptr_t(0)) {
         closesocket((SOCKET)netplay.chat.sock);
         netplay.chat.sock = ~uintptr_t(0);
@@ -1149,6 +1156,88 @@ auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, 
 
 #ifdef _WIN32
 namespace {
+std::atomic<int> g_hudSpectatorCount{0};
+}
+#endif
+
+auto Program::netplayDrawSpectators(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+#ifdef _WIN32
+    const int cnt = g_hudSpectatorCount.load(std::memory_order_relaxed);
+    if(cnt <= 0 || !output || width < 128 || height < 64) return;
+
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d", cnt);
+    const string txt{buf};
+
+    const uint iconW = 11;
+    const uint iconH = 7;
+    const uint gap = 3;
+    const uint charW = 4;
+    const uint padX = 4;
+    const uint padY = 2;
+    const uint textW = (uint)txt.size() * charW - 1;
+    const uint boxW = padX * 2 + iconW + gap + textW;
+    const uint boxH = padY * 2 + iconH;
+    const uint margin = 4;
+    const uint bx0 = (width > boxW + margin) ? (width - boxW - margin) : 0;
+    const uint by0 = (height > boxH + margin) ? (height - boxH - margin) : 0;
+    const uint stride = pitchBytes >> 2;
+
+    // Subtle dark translucent pill backdrop (~38% darken)
+    for(uint y = by0; y < min(height, by0 + boxH); ++y) {
+        uint32_t* row = output + y * stride;
+        for(uint x = bx0; x < min(width, bx0 + boxW); ++x) {
+            uint32_t p = row[x];
+            uint32_t r = (((p >> 16) & 255) * 5) >> 3;
+            uint32_t g = (((p >>  8) & 255) * 5) >> 3;
+            uint32_t b = (((p >>  0) & 255) * 5) >> 3;
+            row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    static const uint16_t eyeOutline[7] = {
+        0x0F8, // ...*****...
+        0x306, // .**.....**.
+        0x401, // *.........*
+        0x401, // *.........*
+        0x401, // *.........*
+        0x306, // .**.....**.
+        0x0F8, // ...*****...
+    };
+    static const uint16_t eyePupil[7] = {
+        0x000,
+        0x000,
+        0x070, // ....***....
+        0x0D8, // ...**.**...
+        0x070, // ....***....
+        0x000,
+        0x000,
+    };
+
+    const uint ix0 = bx0 + padX;
+    const uint iy0 = by0 + padY;
+    for(uint ry = 0; ry < iconH; ++ry) {
+        const uint py = iy0 + ry;
+        if(py >= height) continue;
+        uint32_t* row = output + py * stride;
+        for(uint rx = 0; rx < iconW; ++rx) {
+            const uint16_t bit = (uint16_t)(1u << (iconW - 1 - rx));
+            const uint px = ix0 + rx;
+            if(px >= width) continue;
+            if(eyeOutline[ry] & bit) {
+                row[px] = 0xFFE2E8F0u;
+            } else if(eyePupil[ry] & bit) {
+                row[px] = 0xFF38BDF8u;
+            }
+        }
+    }
+
+    osdDrawText3x5(output, stride, width, height, ix0 + iconW + gap, iy0 + 1, 0xFFF1F5F9u, txt, true);
+#endif
+}
+
+#ifdef _WIN32
+namespace {
 
 struct SpectateInputRec {
     uint32_t frame = 0;
@@ -1337,8 +1426,11 @@ struct SpectateStreamer {
                 if(http.request(serverHost, req, nullptr, 0, st, respBody) && st == 200) {
                     int cnt = -1;
                     bool want = false;
-                    parseStatusJson(respBody, cnt, want);
-                    if(cnt >= 0) spectators.store(cnt);
+                    SpectateStreamer::parseStatusJson(respBody, cnt, want);
+                    if(cnt >= 0) {
+                        spectators.store(cnt);
+                        g_hudSpectatorCount.store(cnt, std::memory_order_relaxed);
+                    }
                     if(want) wantState.store(true);
                 }
                 std::unique_lock<std::mutex> lk(mtx);
@@ -1378,8 +1470,11 @@ struct SpectateStreamer {
                     if(http.request(serverHost, req, payload.data(), totalLen, st, respBody) && st == 200) {
                         int cnt = -1;
                         bool want = false;
-                        parseStatusJson(respBody, cnt, want);
-                        if(cnt >= 0) spectators.store(cnt);
+                        SpectateStreamer::parseStatusJson(respBody, cnt, want);
+                        if(cnt >= 0) {
+                            spectators.store(cnt);
+                            g_hudSpectatorCount.store(cnt, std::memory_order_relaxed);
+                        }
                     }
                 }
                 stateCopy.clear();
@@ -1398,8 +1493,11 @@ struct SpectateStreamer {
                 if(http.request(serverHost, req, payload.data(), payload.size(), st, respBody) && st == 200) {
                     int cnt = -1;
                     bool want = false;
-                    parseStatusJson(respBody, cnt, want);
-                    if(cnt >= 0) spectators.store(cnt);
+                    SpectateStreamer::parseStatusJson(respBody, cnt, want);
+                    if(cnt >= 0) {
+                        spectators.store(cnt);
+                        g_hudSpectatorCount.store(cnt, std::memory_order_relaxed);
+                    }
                     if(want) wantState.store(true);
                 }
                 inpCopy.clear();
@@ -1509,12 +1607,59 @@ struct SpectateReceiver {
 };
 SpectateReceiver g_spectateReceiver;
 
+struct SpectateWatcher {
+    std::atomic<bool> running{false};
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::thread worker;
+    std::string serverHost;
+    std::string p1Encoded;
+
+    void threadMain() {
+        KeepAliveHttp http;
+        std::vector<uint8_t> respBody;
+        while(running.load()) {
+            std::string req = "GET /api/spectate/status?p1=" + p1Encoded + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
+            int st = 0;
+            if(http.request(serverHost, req, nullptr, 0, st, respBody) && st == 200) {
+                int cnt = -1;
+                bool want = false;
+                SpectateStreamer::parseStatusJson(respBody, cnt, want);
+                if(cnt >= 0) g_hudSpectatorCount.store(cnt, std::memory_order_relaxed);
+            }
+            std::unique_lock<std::mutex> lk(mtx);
+            cv.wait_for(lk, std::chrono::milliseconds(1500), [&] { return !running.load(); });
+        }
+        http.close();
+    }
+};
+SpectateWatcher g_spectateWatcher;
+
 } // namespace
+
+auto spectateWatcherStart(const string& host, const string& p1Name) -> void {
+    g_spectateWatcher.running.store(false);
+    g_spectateWatcher.cv.notify_all();
+    if(g_spectateWatcher.worker.joinable()) g_spectateWatcher.worker.join();
+    g_hudSpectatorCount.store(0, std::memory_order_relaxed);
+    g_spectateWatcher.serverHost = (const char*)host;
+    g_spectateWatcher.p1Encoded = spectateUrlEncode((const char*)p1Name);
+    g_spectateWatcher.running.store(true);
+    g_spectateWatcher.worker = std::thread([] { g_spectateWatcher.threadMain(); });
+}
+
+auto spectateWatcherStop() -> void {
+    g_spectateWatcher.running.store(false);
+    g_spectateWatcher.cv.notify_all();
+    if(g_spectateWatcher.worker.joinable()) g_spectateWatcher.worker.join();
+    g_hudSpectatorCount.store(0, std::memory_order_relaxed);
+}
 
 auto spectateStreamerStart(const string& host, const string& p1Name) -> void {
     g_spectateStreamer.running.store(false);
     g_spectateStreamer.cv.notify_all();
     if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
+    g_hudSpectatorCount.store(0, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(g_spectateStreamer.mtx);
         g_spectateStreamer.serverHost = (const char*)host;
@@ -1538,6 +1683,7 @@ auto spectateStreamerStop() -> void {
     g_spectateStreamer.running.store(false);
     g_spectateStreamer.cv.notify_all();
     if(g_spectateStreamer.worker.joinable()) g_spectateStreamer.worker.join();
+    g_hudSpectatorCount.store(0, std::memory_order_relaxed);
 }
 
 auto spectateReceiverStop() -> void {
@@ -1746,6 +1892,7 @@ auto Program::netplaySpectateStart() -> void {
     std::set_terminate(spectateTerminateHandler);
     spectateLog("netplaySpectateStart host=%s p1=%s", (const char*)netplayServerHost, netplayP1Name ? (const char*)netplayP1Name : "(null)");
     spectateReceiverStop();
+    spectateWatcherStop();
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
 
@@ -1785,6 +1932,9 @@ auto Program::netplaySpectateStart() -> void {
     g_spectateReceiver.streamEnded.store(false);
     g_spectateReceiver.running.store(true);
     g_spectateReceiver.worker = std::thread([] { g_spectateReceiver.threadMain(); });
+    if(netplayServerHost) {
+        spectateWatcherStart(netplayServerHost, netplayP1Name ? netplayP1Name : string{"PLAYER 1"});
+    }
     showMessage({"Live Spectate: ", netplayP1Name ? netplayP1Name : string{"P1"}, " vs ", netplayP2Name ? netplayP2Name : string{"P2"}});
 }
 #else
