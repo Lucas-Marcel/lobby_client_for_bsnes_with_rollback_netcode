@@ -4,7 +4,9 @@
 #include <zlib.h>
 #include <algorithm>
 #include <atomic>
+#include <csignal>
 #include <deque>
+#include <exception>
 #include <vector>
 #endif
 
@@ -1483,7 +1485,12 @@ struct SpectateReceiver {
             std::string path = "/api/spectate/inputs?p1=" + p1Encoded + "&viewer=" + viewerEncoded + "&since=" + std::to_string(since);
             std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + serverHost + "\r\nConnection: keep-alive\r\n\r\n";
             int st = 0;
-            if(!http.request(serverHost, req, nullptr, 0, st, body)) {
+            bool iok = http.request(serverHost, req, nullptr, 0, st, body);
+            static uint32_t inpLog = 0;
+            if(!iok || st != 204 || (inpLog++ % 60) == 0) {
+                spectateLog("GET inputs ok=%d st=%d body=%zu since=%lld", (int)iok, st, body.size(), (long long)since);
+            }
+            if(!iok) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 continue;
             }
@@ -1696,12 +1703,15 @@ auto spectateRunFrame(Program& prog) -> void {
     if(prog.netplay.inputs.size() < 2) return;
     g_spectateReceiver.emptySinceMs = 0;
     for(const auto& rec : toRun) {
+        static uint32_t firstRunLog = 0;
+        if(firstRunLog < 3) spectateLog("pre-run frame=%u p1=%u p2=%u", rec.frame, rec.p1, rec.p2);
         prog.netplay.inputs[0].u.value = (int16)rec.p1;
         prog.netplay.inputs[1].u.value = (int16)rec.p2;
         if(prog.netplay.inputs[0].u.btn.reset || prog.netplay.inputs[1].u.btn.reset) {
             emulator->reset();
         }
         emulator->run();
+        if(firstRunLog < 3) { spectateLog("post-run frame=%u", rec.frame); firstRunLog++; }
         g_spectateReceiver.currentFrame = rec.frame + 1;
     }
     static uint32_t runLogCnt = 0;
@@ -1721,8 +1731,21 @@ static LONG WINAPI spectateCrashFilter(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+static void spectateSignalHandler(int sig) {
+    spectateLog("SIGNAL %d", sig);
+    _exit(128 + sig);
+}
+
+static void spectateTerminateHandler() {
+    spectateLog("STD_TERMINATE");
+    _exit(134);
+}
+
 auto Program::netplaySpectateStart() -> void {
     SetUnhandledExceptionFilter(spectateCrashFilter);
+    std::signal(SIGSEGV, spectateSignalHandler);
+    std::signal(SIGABRT, spectateSignalHandler);
+    std::set_terminate(spectateTerminateHandler);
     spectateLog("netplaySpectateStart host=%s p1=%s", (const char*)netplayServerHost, netplayP1Name ? (const char*)netplayP1Name : "(null)");
     spectateReceiverStop();
     WSADATA wsa{};
