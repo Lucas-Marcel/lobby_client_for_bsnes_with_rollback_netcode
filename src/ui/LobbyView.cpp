@@ -41,8 +41,8 @@ bool icon_button(
 ) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 icon_sz(68.0f, 68.0f);
-    const ImVec2 hit_sz(84.0f, 88.0f);
+    const ImVec2 icon_sz(48.0f, 48.0f);
+    const ImVec2 hit_sz(84.0f, 68.0f);
     const bool clicked = ImGui::InvisibleButton(id, hit_sz);
     const bool hovered = ImGui::IsItemHovered();
 
@@ -388,7 +388,7 @@ void render_lobby_dashboard(
     );
     {
         // Left block: bsnes logo + Rollback Netcode banner side-by-side above 4 icons, Search bar at bottom
-        ImGui::SetCursorPos(ImVec2(12.0f, 10.0f));
+        ImGui::SetCursorPos(ImVec2(12.0f, 6.0f));
         ImGui::BeginGroup();
         {
             if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
@@ -406,7 +406,7 @@ void render_lobby_dashboard(
                         ImVec2(static_cast<float>(atlas.logo_banner_w), static_cast<float>(atlas.logo_banner_h))
                     );
                 }
-                ImGui::SetCursorPosY(logo_top_y + static_cast<float>(atlas.logo_bsnes_h) + 6.0f);
+                ImGui::SetCursorPosY(logo_top_y + static_cast<float>(atlas.logo_bsnes_h) + 4.0f);
             }
             if (icon_button("##btn_controller", atlas.icon_controller, "Controls", "Controller / Input Config", theme, state.active_modal == ModalType::ControllerConfig)) {
                 state.active_modal = ModalType::ControllerConfig;
@@ -436,8 +436,8 @@ void render_lobby_dashboard(
                 }
             }
 
-            // Search icon + bar below the 3 icons
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            // Search icon + bar below the 4 icons
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
             const float fh = ImGui::GetFrameHeight();
             {
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
