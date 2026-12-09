@@ -962,11 +962,18 @@ void render_lobby_dashboard(
     // 2. OPEN HOSTS & LIVE MATCHES (+ Inferior MATCH ROOM when active)
     ImGui::BeginChild("##LiveMatchesCard", ImVec2(matches_w, body_h), true);
     {
-        const float card_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetStyle().WindowPadding.y * 2.0f - 2.0f;
+        const float host_pad_y = std::round(4.0f * ui_scale);
+        const float host_gap_y = std::round(2.0f * ui_scale);
+        const float card_h = std::ceil(ImGui::GetTextLineHeight() * 3.0f + host_gap_y * 2.0f + host_pad_y * 2.0f + 2.0f);
         const float col_avail_y = ImGui::GetContentRegionAvail().y;
-        const float hdr_plus_one = ImGui::GetTextLineHeightWithSpacing() + card_h + 18.0f;
+        const float min_room_h = std::round(210.0f * ui_scale);
+        const float max_top_h = std::max(std::round(88.0f * ui_scale), col_avail_y - min_room_h);
+        const float desired_top_h = std::max(
+            col_avail_y * 0.45f,
+            ImGui::GetTextLineHeightWithSpacing() + card_h * 2.0f + std::round(18.0f * ui_scale)
+        );
         const float top_list_h = state.match_room.active
-            ? std::min(col_avail_y * 0.34f, std::max(std::round(88.0f * ui_scale), hdr_plus_one))
+            ? std::min(desired_top_h, max_top_h)
             : 0.0f;
 
         ImGui::BeginChild("##MatchesTopList", ImVec2(0.0f, top_list_h), false);
@@ -996,6 +1003,8 @@ void render_lobby_dashboard(
                     const float join_h = ImGui::GetFrameHeight();
 
                     ImGui::PushID(host.host_id.c_str());
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetStyle().WindowPadding.x, host_pad_y));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, host_gap_y));
                     ImGui::BeginChild(
                         "##HostRow",
                         ImVec2(0.0f, card_h),
@@ -1093,6 +1102,7 @@ void render_lobby_dashboard(
                         }
                     }
                     ImGui::EndChild();
+                    ImGui::PopStyleVar(2);
                     ImGui::PopID();
                 }
             }
@@ -1127,7 +1137,7 @@ void render_lobby_dashboard(
                     mr.guest_name.empty() ? tr(lang, "Waiting...", "Aguardando...", "Esperando...") : mr.guest_name.c_str());
                 ImGui::PopStyleColor();
                 {
-                    const float sh = 26.0f;
+                    const float sh = std::round(24.0f * ui_scale);
                     const float text_h = ImGui::GetTextLineHeight();
                     const float y_off = std::max(0.0f, (sh - text_h) * 0.5f);
                     const float base_y = ImGui::GetCursorPosY();
@@ -1189,7 +1199,7 @@ void render_lobby_dashboard(
                 const float input_h = ImGui::GetFrameHeight();
                 const float btn_h = input_h;
                 const float footer_h = input_h + st.ItemSpacing.y + btn_h + st.ItemSpacing.y + 4.0f;
-                const float rlog_h = std::max(48.0f, ImGui::GetContentRegionAvail().y - footer_h);
+                const float rlog_h = std::max(std::round(32.0f * ui_scale), ImGui::GetContentRegionAvail().y - footer_h);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
                 ImGui::BeginChild("##RoomChatLog", ImVec2(0.0f, rlog_h), true);
                 for (const auto& msg : mr.chat_messages) {

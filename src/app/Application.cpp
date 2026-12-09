@@ -638,6 +638,11 @@ void Application::render() {
         push_system_chat("Left match room.");
     };
     lobby_cb.on_room_delay_changed = [this](int delay_frames) {
+        for (auto& h : m_lobby.open_hosts) {
+            if (h.is_self) {
+                h.delay_frames = delay_frames;
+            }
+        }
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_room_delay(delay_frames);
         }
