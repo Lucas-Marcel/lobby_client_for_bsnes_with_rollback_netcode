@@ -13,13 +13,16 @@
 #ifndef CustomOutputBaseFilename
   #define CustomOutputBaseFilename "RollbackClientSetup-v" + AppVersion
 #endif
+#ifndef CustomDefaultDirName
+  #define CustomDefaultDirName "C:\RollbackClient"
+#endif
 
 [Setup]
 AppId={{9A3E5F12-7D4C-4B8E-9E21-5A8D3C6B1F04}
 AppName={#CustomAppName}
 AppVersion={#AppVersion}
 AppPublisher=Rollback Netcode Lobby
-DefaultDirName=C:\RollbackClient
+DefaultDirName={#CustomDefaultDirName}
 DisableDirPage=no
 DefaultGroupName={#CustomAppName}
 DisableProgramGroupPage=yes
