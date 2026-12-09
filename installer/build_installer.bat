@@ -16,7 +16,7 @@ echo %APP_VER%> "%~dp0output\version.txt"
 if errorlevel 1 exit /b 1
 
 powershell -NoProfile -Command ^
-  "$exe = '%~dp0..\build\rollback_client.exe';" ^
+  "$exe = '%~dp0..\build\Super Bbattle.exe';" ^
   "$setup = '%~dp0output\RollbackClientSetup-v%APP_VER%.exe';" ^
   "$sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower();" ^
   "$sz = (Get-Item $setup).Length;" ^

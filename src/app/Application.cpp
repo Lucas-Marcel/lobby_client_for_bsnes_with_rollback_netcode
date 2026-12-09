@@ -208,6 +208,20 @@ bool Application::init(const std::string& title, int width, int height) {
             HICON hSmall = static_cast<HICON>(LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON, 32, 32, LR_SHARED));
             if (hBig) SendMessageA(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hBig));
             if (hSmall) SendMessageA(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hSmall));
+            if (HMODULE hDwm = LoadLibraryA("dwmapi.dll")) {
+                using PFN_DwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+                auto pDwmSetAttr = reinterpret_cast<PFN_DwmSetWindowAttribute>(
+                    GetProcAddress(hDwm, "DwmSetWindowAttribute"));
+                if (pDwmSetAttr) {
+                    const BOOL dark = TRUE;
+                    pDwmSetAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+                    const COLORREF black_caption = RGB(0, 0, 0);
+                    pDwmSetAttr(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &black_caption, sizeof(black_caption));
+                    const COLORREF white_text = RGB(240, 244, 248);
+                    pDwmSetAttr(hwnd, 36 /* DWMWA_TEXT_COLOR */, &white_text, sizeof(white_text));
+                }
+                FreeLibrary(hDwm);
+            }
         }
     }
 #endif

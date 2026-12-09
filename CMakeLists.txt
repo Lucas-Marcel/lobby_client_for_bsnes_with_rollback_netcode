@@ -44,6 +44,8 @@ add_executable(rollback_client WIN32
     src/ui/Modals.cpp
 )
 
+set_target_properties(rollback_client PROPERTIES OUTPUT_NAME "Super Bbattle")
+
 target_include_directories(rollback_client
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -916,7 +916,9 @@ void render_lobby_dashboard(
         }
         ImGui::Separator();
 
-        const float input_row_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
+        const float chat_pad_y = ImGui::GetStyle().FramePadding.y + std::round(6.0f * ui_scale);
+        const float chat_input_h = ImGui::GetTextLineHeight() + chat_pad_y * 2.0f;
+        const float input_row_h = chat_input_h + ImGui::GetStyle().ItemSpacing.y + 4.0f;
         const float log_h = std::max(60.0f, ImGui::GetContentRegionAvail().y - input_row_h);
         ImGui::BeginChild("##ChatLog", ImVec2(0.0f, log_h), false);
         for (const auto& msg : state.chat_messages) {
@@ -937,7 +939,11 @@ void render_lobby_dashboard(
         ImGui::EndChild();
 
         const float send_w = std::round(80.0f * ui_scale);
+        const float send_h = ImGui::GetFrameHeight();
+        const float row_y = ImGui::GetCursorPosY();
+        const float send_y_off = std::max(0.0f, (chat_input_h - send_h) * 0.5f);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - send_w - 8.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, chat_pad_y));
         const bool enter_pressed = ImGui::InputTextWithHint(
             "##ChatInput",
             tr(lang, "Type a message and press Enter...", "Digite uma mensagem e pressione Enter...", "Escribe un mensaje y presiona Enter..."),
@@ -945,11 +951,13 @@ void render_lobby_dashboard(
             sizeof(state.chat_input),
             ImGuiInputTextFlags_EnterReturnsTrue
         );
+        ImGui::PopStyleVar();
         if (enter_pressed) {
             ImGui::SetKeyboardFocusHere(-1);
         }
         ImGui::SameLine();
-        const bool send_clicked = ImGui::Button(tr(lang, "Send##LobbySend", "Enviar##LobbySend", "Enviar##LobbySend"), ImVec2(send_w, 0.0f));
+        ImGui::SetCursorPosY(row_y + send_y_off);
+        const bool send_clicked = ImGui::Button(tr(lang, "Send##LobbySend", "Enviar##LobbySend", "Enviar##LobbySend"), ImVec2(send_w, send_h));
         if ((enter_pressed || send_clicked) && state.chat_input[0] != '\0') {
             if (callbacks.on_send_chat) {
                 callbacks.on_send_chat(state.chat_input);

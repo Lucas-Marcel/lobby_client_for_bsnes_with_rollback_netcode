@@ -4,12 +4,12 @@
 
 [Setup]
 AppId={{9A3E5F12-7D4C-4B8E-9E21-5A8D3C6B1F04}
-AppName=Rollback Client
+AppName=Super Bbattle
 AppVersion={#AppVersion}
 AppPublisher=Rollback Netcode Lobby
 DefaultDirName=C:\RollbackClient
 DisableDirPage=no
-DefaultGroupName=Rollback Client
+DefaultGroupName=Super Bbattle
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=output
@@ -18,9 +18,9 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-CloseApplicationsFilter=rollback_client.exe,bsnes.exe
+CloseApplicationsFilter=Super Bbattle.exe,rollback_client.exe,bsnes.exe
 RestartApplications=no
-UninstallDisplayIcon={app}\rollback_client.exe
+UninstallDisplayIcon={app}\Super Bbattle.exe
 SetupIconFile=..\assets\icons\bbattle.ico
 
 [Languages]
@@ -34,7 +34,7 @@ Name: "{app}\roms\bsnes"
 Name: "{app}\assets\thumbnails\bsnes"
 
 [Files]
-Source: "..\build\rollback_client.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\Super Bbattle.exe"; DestDir: "{app}"; Flags: ignoreversion
 #ifexist "..\build\server_host.txt"
 Source: "..\build\server_host.txt"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -52,9 +52,9 @@ Source: "..\assets\sounds\*"; DestDir: "{app}\assets\sounds"; Flags: ignoreversi
 Source: "..\assets\thumbnails\*"; DestDir: "{app}\assets\thumbnails"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Rollback Client"; Filename: "{app}\rollback_client.exe"; WorkingDir: "{app}"; IconFilename: "{app}\rollback_client.exe"
-Name: "{autodesktop}\Rollback Client"; Filename: "{app}\rollback_client.exe"; WorkingDir: "{app}"; IconFilename: "{app}\rollback_client.exe"; Tasks: desktopicon
+Name: "{group}\Super Bbattle"; Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Super Bbattle.exe"
+Name: "{autodesktop}\Super Bbattle"; Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Super Bbattle.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\rollback_client.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Rollback Client}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\rollback_client.exe"; WorkingDir: "{app}"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Super Bbattle}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; Flags: nowait; Check: WizardSilent
