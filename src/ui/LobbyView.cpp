@@ -179,30 +179,33 @@ void draw_player_row(
 
         if (can_challenge_row) {
             const char* chal_lbl = tr(lang, "Challenge", "Desafiar", "Desafiar");
-            const ImVec2 chal_sz = ImGui::CalcTextSize(chal_lbl);
-            const float chal_pad_x = std::round(10.0f * ui_scale);
+            const float chal_font_sz = std::max(10.0f, std::round(ImGui::GetFontSize() * 0.78f));
+            const ImVec2 chal_sz = ImGui::GetFont()->CalcTextSizeA(chal_font_sz, 10000.0f, 0.0f, chal_lbl);
+            const float chal_pad_x = std::round(7.0f * ui_scale);
             const float chal_w = chal_sz.x + chal_pad_x;
-            const float chal_h = std::max(16.0f, std::round(20.0f * ui_scale));
-            const float chal_x = flag_x - std::round(6.0f * ui_scale) - chal_w;
+            const float chal_h = std::max(13.0f, std::round(16.0f * ui_scale));
+            const float chal_x = flag_x - std::round(5.0f * ui_scale) - chal_w;
             const float chal_y = p0.y + (row_h - chal_h) * 0.5f;
             dl->AddRectFilled(
                 ImVec2(chal_x, chal_y),
                 ImVec2(chal_x + chal_w, chal_y + chal_h),
                 hovered ? to_imu32(theme.accent) : to_imu32(theme.panel_bg),
-                5.0f * ui_scale
+                4.0f * ui_scale
             );
             dl->AddRect(
                 ImVec2(chal_x, chal_y),
                 ImVec2(chal_x + chal_w, chal_y + chal_h),
                 hovered ? to_imu32(theme.accent) : to_imu32(theme.border),
-                5.0f * ui_scale
+                4.0f * ui_scale
             );
             dl->AddText(
-                ImVec2(chal_x + chal_pad_x * 0.5f, chal_y + (chal_h - chal_sz.y) * 0.5f - 1.0f),
+                ImGui::GetFont(),
+                chal_font_sz,
+                ImVec2(chal_x + chal_pad_x * 0.5f, chal_y + (chal_h - chal_sz.y) * 0.5f - 0.5f),
                 hovered ? IM_COL32(10, 16, 24, 255) : to_imu32(theme.accent),
                 chal_lbl
             );
-            left_clip_x = chal_x - std::round(5.0f * ui_scale);
+            left_clip_x = chal_x - std::round(4.0f * ui_scale);
         }
     } else {
         const float flag_x = p0.x + row_w - std::round(8.0f * ui_scale) - flag_w;
