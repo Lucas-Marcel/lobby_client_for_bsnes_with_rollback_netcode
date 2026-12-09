@@ -753,7 +753,7 @@ class RollbackLobbyServer:
             if partner:
                 partner.room_delay = delay_val
                 await partner.send({"type": "ROOM_DELAY", "delay": delay_val})
-            await self.broadcast_state()
+            await self.broadcast_open_hosts(session.room)
 
         elif mtype == "ROOM_LEAVE":
             await self.leave_match_room(session, "left the match room.")
