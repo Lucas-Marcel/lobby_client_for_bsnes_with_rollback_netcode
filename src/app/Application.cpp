@@ -517,7 +517,7 @@ void Application::render() {
     if (m_window) {
         int win_w = 1280, win_h = 720;
         SDL_GetWindowSize(m_window, &win_w, &win_h);
-        const float scale = std::clamp(static_cast<float>(win_w) / 1380.0f, 0.78f, 1.0f);
+        const float scale = std::clamp(static_cast<float>(win_w) / 1280.0f, 0.64f, 1.0f);
         ImGui::GetIO().FontGlobalScale = scale;
     }
     ImGui_ImplSDLRenderer2_NewFrame();

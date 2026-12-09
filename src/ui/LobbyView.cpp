@@ -29,23 +29,24 @@ bool icon_button(
     const char* label,
     const char* tooltip,
     const ThemePalette& theme,
-    bool active = false
+    bool active = false,
+    float ui_scale = 1.0f
 ) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const ImVec2 icon_sz(48.0f, 48.0f);
-    const ImVec2 hit_sz(84.0f, 68.0f);
+    const ImVec2 icon_sz(std::round(48.0f * ui_scale), std::round(48.0f * ui_scale));
+    const ImVec2 hit_sz(std::round(84.0f * ui_scale), std::round(68.0f * ui_scale));
     const bool clicked = ImGui::InvisibleButton(id, hit_sz);
     const bool hovered = ImGui::IsItemHovered();
 
     const float icon_x = p0.x + (hit_sz.x - icon_sz.x) * 0.5f;
-    const float icon_y = p0.y + 2.0f;
+    const float icon_y = p0.y + 2.0f * ui_scale;
     if (active || hovered) {
         const ImU32 bg = active ? to_imu32(theme.sel_bg) : to_imu32(theme.hover_bg);
-        const ImVec2 hl0(icon_x - 4.0f, icon_y - 2.0f);
-        const ImVec2 hl1(icon_x + icon_sz.x + 4.0f, icon_y + icon_sz.y + 2.0f);
-        dl->AddRectFilled(hl0, hl1, bg, 8.0f);
-        dl->AddRect(hl0, hl1, to_imu32(theme.accent), 8.0f);
+        const ImVec2 hl0(icon_x - 4.0f * ui_scale, icon_y - 2.0f * ui_scale);
+        const ImVec2 hl1(icon_x + icon_sz.x + 4.0f * ui_scale, icon_y + icon_sz.y + 2.0f * ui_scale);
+        dl->AddRectFilled(hl0, hl1, bg, 8.0f * ui_scale);
+        dl->AddRect(hl0, hl1, to_imu32(theme.accent), 8.0f * ui_scale);
     }
 
     if (tex) {
@@ -64,7 +65,7 @@ bool icon_button(
         const ImVec2 ts = ImGui::CalcTextSize(label);
         const ImU32 txt_col = (active || hovered) ? to_imu32(theme.text) : to_imu32(theme.sub);
         dl->AddText(
-            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + 52.0f),
+            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + std::round(52.0f * ui_scale)),
             txt_col,
             label
         );
@@ -359,20 +360,27 @@ void render_lobby_dashboard(
     ImGui::PopStyleVar(2);
 
     const float total_w = ImGui::GetContentRegionAvail().x;
-    const float gap = 10.0f;
+    const float total_h = ImGui::GetContentRegionAvail().y;
+    const float aspect = (total_h > 1.0f) ? (total_w / total_h) : 1.77f;
+    // Preserve full 16:9 / 16:10 layout when wide; proportionally scale down for 4:3 (e.g. 1024x768, 800x600)
+    const bool is_widescreen = (total_w >= 1340.0f) || (aspect >= 1.50f && total_w >= 1150.0f);
+    const float ui_scale = is_widescreen ? 1.0f : std::clamp(total_w / 1280.0f, 0.62f, 1.0f);
+    const float gap = std::round(10.0f * ui_scale);
 
-    // Precompute roulette 4:3 card dimensions (6 cards + right-side Host button)
-    constexpr int kTargetCards = 6;
-    const float icons_row_w = 4.0f * 84.0f + 3.0f * 8.0f;
-    const float icons_block_w = icons_row_w + 16.0f;
-    const float host_col_w = 156.0f;
-    const float arrow_w = 28.0f;
-    const float avail_strip = std::max(300.0f, total_w - 28.0f - icons_block_w - host_col_w - arrow_w * 2.0f - 20.0f);
+    // Precompute roulette 4:3 card dimensions (6 cards on widescreen, 3-4 on narrow 4:3)
+    const int kTargetCards = (total_w >= 1200.0f) ? 6 : (total_w >= 920.0f ? 4 : 3);
+    const float icon_btn_w = std::round(84.0f * ui_scale);
+    const float icon_btn_gap = std::round(8.0f * ui_scale);
+    const float icons_row_w = 4.0f * icon_btn_w + 3.0f * icon_btn_gap;
+    const float icons_block_w = icons_row_w + std::round(16.0f * ui_scale);
+    const float host_col_w = std::round(156.0f * ui_scale);
+    const float arrow_w = std::round(28.0f * ui_scale);
+    const float avail_strip = std::max(140.0f, total_w - std::round(28.0f * ui_scale) - icons_block_w - host_col_w - arrow_w * 2.0f - std::round(20.0f * ui_scale));
     const float card_w = std::floor((avail_strip - (kTargetCards - 1) * 6.0f) / static_cast<float>(kTargetCards));
     const float thumb_w = std::max(40.0f, card_w - 8.0f);
     const float thumb_h = std::floor(thumb_w * 0.75f); // Exact 4:3 SNES aspect ratio
-    const float row_h = thumb_h + 56.0f; // Room for 2 full lines of 21px ROM title + descenders
-    const float top_bar_h = std::max(204.0f, row_h + 28.0f);
+    const float row_h = thumb_h + std::round(56.0f * ui_scale); // Room for 2 lines of ROM title + descenders
+    const float top_bar_h = std::max(std::round(204.0f * ui_scale), row_h + std::round(24.0f * ui_scale));
 
     // Scan SNES ROMs for the roulette
     struct RomCardItem {
@@ -438,39 +446,43 @@ void render_lobby_dashboard(
     );
     {
         // Left block: bsnes logo + Rollback Netcode banner side-by-side above 4 icons, Search bar at bottom
-        ImGui::SetCursorPos(ImVec2(12.0f, 6.0f));
+        ImGui::SetCursorPos(ImVec2(std::round(12.0f * ui_scale), std::round(6.0f * ui_scale)));
         ImGui::BeginGroup();
         {
             if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
                 const float logo_top_y = ImGui::GetCursorPosY();
+                const float bs_w = std::round(static_cast<float>(atlas.logo_bsnes_w) * ui_scale);
+                const float bs_h = std::round(static_cast<float>(atlas.logo_bsnes_h) * ui_scale);
                 ImGui::Image(
                     reinterpret_cast<ImTextureID>(atlas.logo_bsnes),
-                    ImVec2(static_cast<float>(atlas.logo_bsnes_w), static_cast<float>(atlas.logo_bsnes_h))
+                    ImVec2(bs_w, bs_h)
                 );
                 if (atlas.logo_banner && atlas.logo_banner_w > 0 && atlas.logo_banner_h > 0) {
-                    ImGui::SameLine(0.0f, 8.0f);
-                    const float banner_y = logo_top_y + std::max(0.0f, static_cast<float>(atlas.logo_bsnes_h - atlas.logo_banner_h) * 0.5f);
+                    const float bn_w = std::round(static_cast<float>(atlas.logo_banner_w) * ui_scale);
+                    const float bn_h = std::round(static_cast<float>(atlas.logo_banner_h) * ui_scale);
+                    ImGui::SameLine(0.0f, std::round(8.0f * ui_scale));
+                    const float banner_y = logo_top_y + std::max(0.0f, (bs_h - bn_h) * 0.5f);
                     ImGui::SetCursorPosY(banner_y);
                     ImGui::Image(
                         reinterpret_cast<ImTextureID>(atlas.logo_banner),
-                        ImVec2(static_cast<float>(atlas.logo_banner_w), static_cast<float>(atlas.logo_banner_h))
+                        ImVec2(bn_w, bn_h)
                     );
                 }
-                ImGui::SetCursorPosY(logo_top_y + static_cast<float>(atlas.logo_bsnes_h) + 4.0f);
+                ImGui::SetCursorPosY(logo_top_y + bs_h + std::round(4.0f * ui_scale));
             }
-            if (icon_button("##btn_controller", atlas.icon_controller, tr(lang, "Controls", "Controles", "Controles"), tr(lang, "Controller / Input Config", "Configuração de Controles", "Configuración de Controles"), theme, state.active_modal == ModalType::ControllerConfig)) {
+            if (icon_button("##btn_controller", atlas.icon_controller, tr(lang, "Controls", "Controles", "Controles"), tr(lang, "Controller / Input Config", "Configuração de Controles", "Configuración de Controles"), theme, state.active_modal == ModalType::ControllerConfig, ui_scale)) {
                 state.active_modal = ModalType::ControllerConfig;
             }
-            ImGui::SameLine(0.0f, 8.0f);
-            if (icon_button("##btn_settings", atlas.icon_settings, tr(lang, "Settings", "Configurações", "Ajustes"), tr(lang, "Settings", "Configurações", "Ajustes"), theme, state.active_modal == ModalType::Settings)) {
+            ImGui::SameLine(0.0f, icon_btn_gap);
+            if (icon_button("##btn_settings", atlas.icon_settings, tr(lang, "Settings", "Configurações", "Ajustes"), tr(lang, "Settings", "Configurações", "Ajustes"), theme, state.active_modal == ModalType::Settings, ui_scale)) {
                 state.active_modal = ModalType::Settings;
             }
-            ImGui::SameLine(0.0f, 8.0f);
-            if (icon_button("##btn_profile_icon", atlas.icon_player_settings, tr(lang, "Profile", "Perfil", "Perfil"), tr(lang, "Player Profile & Themes", "Perfil e Temas", "Perfil y Temas"), theme, state.active_modal == ModalType::PlayerProfile)) {
+            ImGui::SameLine(0.0f, icon_btn_gap);
+            if (icon_button("##btn_profile_icon", atlas.icon_player_settings, tr(lang, "Profile", "Perfil", "Perfil"), tr(lang, "Player Profile & Themes", "Perfil e Temas", "Perfil y Temas"), theme, state.active_modal == ModalType::PlayerProfile, ui_scale)) {
                 state.active_modal = ModalType::PlayerProfile;
             }
-            ImGui::SameLine(0.0f, 8.0f);
-            if (icon_button("##btn_roms_folder", atlas.icon_roms_folder, "ROMs", tr(lang, "Open ROMs Folder", "Abrir Pasta de ROMs", "Abrir Carpeta de ROMs"), theme, false)) {
+            ImGui::SameLine(0.0f, icon_btn_gap);
+            if (icon_button("##btn_roms_folder", atlas.icon_roms_folder, "ROMs", tr(lang, "Open ROMs Folder", "Abrir Pasta de ROMs", "Abrir Carpeta de ROMs"), theme, false, ui_scale)) {
                 if (const auto* bsnes_cfg = registry.find_by_id("bsnes"); bsnes_cfg && !bsnes_cfg->roms_dir.empty()) {
                     std::error_code ec;
                     std::filesystem::path dir(bsnes_cfg->roms_dir);
@@ -741,10 +753,11 @@ void render_lobby_dashboard(
                 }
 
                 // Dedicated Host Match button on the right of the roulette (pixel-centered text)
-                ImGui::SameLine(0.0f, 10.0f);
-                ImGui::SetCursorPosY(12.0f + std::max(0.0f, (row_h - 46.0f) * 0.5f));
+                ImGui::SameLine(0.0f, std::round(10.0f * ui_scale));
+                const float host_btn_h = std::round(46.0f * ui_scale);
+                ImGui::SetCursorPosY(std::round(12.0f * ui_scale) + std::max(0.0f, (row_h - host_btn_h) * 0.5f));
                 {
-                    const ImVec2 hsz(host_col_w - 12.0f, 46.0f);
+                    const ImVec2 hsz(std::max(72.0f, host_col_w - std::round(12.0f * ui_scale)), host_btn_h);
                     const ImVec2 hp0 = ImGui::GetCursorScreenPos();
                     const bool disabled = (!state.is_hosting && rom_items.empty());
                     if (disabled) ImGui::BeginDisabled();
@@ -856,9 +869,20 @@ void render_lobby_dashboard(
     // MAIN CONTENT: CHAT | PLAYING MATCHES | PLAYERS
     // =========================================================================
     const float body_h = ImGui::GetContentRegionAvail().y;
-    const float players_w = std::clamp(std::floor(total_w * 0.30f), 290.0f, 400.0f);
-    const float matches_w = std::clamp(std::floor(total_w * 0.25f), 240.0f, 380.0f);
-    const float chat_w = std::max(300.0f, total_w - players_w - matches_w - gap * 2.0f);
+    const float avail_cols_w = std::max(360.0f, total_w - gap * 2.0f);
+    float players_w = 400.0f;
+    float matches_w = 360.0f;
+    float chat_w = 400.0f;
+    if (is_widescreen) {
+        players_w = 400.0f;
+        matches_w = std::clamp(std::floor(total_w * 0.28f), 320.0f, 380.0f);
+        chat_w = std::max(260.0f, avail_cols_w - players_w - matches_w);
+    } else {
+        // 4:3 / smaller resolution: distribute proportionally so PLAYERS is never cut off
+        players_w = std::floor(avail_cols_w * 0.34f);
+        matches_w = std::floor(avail_cols_w * 0.28f);
+        chat_w = std::max(120.0f, avail_cols_w - players_w - matches_w);
+    }
 
     // 1. LIVE LOBBY CHAT
     ImGui::BeginChild("##CenterChat", ImVec2(chat_w, body_h), true);
