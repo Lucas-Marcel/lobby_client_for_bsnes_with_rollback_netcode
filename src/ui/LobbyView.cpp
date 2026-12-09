@@ -34,18 +34,20 @@ bool icon_button(
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 icon_sz(48.0f, 48.0f);
-    const ImVec2 hit_sz(84.0f, 64.0f);
+    const ImVec2 hit_sz(84.0f, 68.0f);
     const bool clicked = ImGui::InvisibleButton(id, hit_sz);
     const bool hovered = ImGui::IsItemHovered();
 
-    if (active || hovered) {
-        const ImU32 bg = active ? to_imu32(theme.sel_bg) : to_imu32(theme.hover_bg);
-        dl->AddRectFilled(p0, ImVec2(p0.x + hit_sz.x, p0.y + hit_sz.y), bg, 8.0f);
-        dl->AddRect(p0, ImVec2(p0.x + hit_sz.x, p0.y + hit_sz.y), to_imu32(theme.accent), 8.0f);
-    }
-
     const float icon_x = p0.x + (hit_sz.x - icon_sz.x) * 0.5f;
     const float icon_y = p0.y + 2.0f;
+    if (active || hovered) {
+        const ImU32 bg = active ? to_imu32(theme.sel_bg) : to_imu32(theme.hover_bg);
+        const ImVec2 hl0(icon_x - 4.0f, icon_y - 2.0f);
+        const ImVec2 hl1(icon_x + icon_sz.x + 4.0f, icon_y + icon_sz.y + 2.0f);
+        dl->AddRectFilled(hl0, hl1, bg, 8.0f);
+        dl->AddRect(hl0, hl1, to_imu32(theme.accent), 8.0f);
+    }
+
     if (tex) {
         const ImU32 tint = (active || hovered) ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 215);
         dl->AddImage(
@@ -62,7 +64,7 @@ bool icon_button(
         const ImVec2 ts = ImGui::CalcTextSize(label);
         const ImU32 txt_col = (active || hovered) ? to_imu32(theme.text) : to_imu32(theme.sub);
         dl->AddText(
-            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + 47.0f),
+            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + 52.0f),
             txt_col,
             label
         );

@@ -320,62 +320,63 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             loaded = true;
         }
 
+        const int lang = state.profile.language_idx;
         if (ImGui::BeginTabBar("##SettingsTabs")) {
-            if (ImGui::BeginTabItem("Video")) {
+            if (ImGui::BeginTabItem(tr(lang, "Video##Tab", "Vídeo##Tab", "Video##Tab"))) {
                 ImGui::Spacing();
-                ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "VIDEO SETTINGS", "CONFIGURAÇÕES DE VÍDEO", "AJUSTES DE VIDEO"));
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "VIDEO SETTINGS", "CONFIGURAÇÕES DE VÍDEO", "AJUSTES DE VIDEO"));
                 ImGui::Separator();
                 ImGui::Spacing();
 
-                ImGui::SliderInt("Luminance (%)", &av.luminance, 0, 200);
-                ImGui::SliderInt("Saturation (%)", &av.saturation, 0, 200);
-                ImGui::SliderInt("Gamma (%)", &av.gamma, 100, 200);
-                ImGui::Combo("Output Mode", &av.output_idx, kOutputs, IM_ARRAYSIZE(kOutputs));
-                ImGui::Combo("Filter", &av.filter_idx, kFilters, IM_ARRAYSIZE(kFilters));
-                ImGui::Combo("Shader", &av.shader_idx, kShaders, IM_ARRAYSIZE(kShaders));
+                ImGui::SliderInt(tr(lang, "Luminance (%)", "Luminância (%)", "Luminancia (%)"), &av.luminance, 0, 200);
+                ImGui::SliderInt(tr(lang, "Saturation (%)", "Saturação (%)", "Saturación (%)"), &av.saturation, 0, 200);
+                ImGui::SliderInt(tr(lang, "Gamma (%)", "Gama (%)", "Gamma (%)"), &av.gamma, 100, 200);
+                ImGui::Combo(tr(lang, "Output Mode", "Modo de Saída", "Modo de Salida"), &av.output_idx, kOutputs, IM_ARRAYSIZE(kOutputs));
+                ImGui::Combo(tr(lang, "Filter", "Filtro", "Filtro"), &av.filter_idx, kFilters, IM_ARRAYSIZE(kFilters));
+                ImGui::Combo(tr(lang, "Shader", "Shader", "Shader"), &av.shader_idx, kShaders, IM_ARRAYSIZE(kShaders));
                 ImGui::Spacing();
-                ImGui::Checkbox("Aspect Correction", &av.aspect_correction);
+                ImGui::Checkbox(tr(lang, "Aspect Correction", "Correção de Proporção", "Corrección de Aspecto"), &av.aspect_correction);
                 ImGui::SameLine(285.0f);
-                ImGui::Checkbox("Show Overscan Area", &av.overscan);
+                ImGui::Checkbox(tr(lang, "Show Overscan Area", "Mostrar Área Overscan", "Mostrar Área Overscan"), &av.overscan);
 
-                ImGui::Checkbox("Blur Emulation", &av.blur);
+                ImGui::Checkbox(tr(lang, "Blur Emulation", "Emulação de Blur", "Emulación de Blur"), &av.blur);
                 ImGui::SameLine(285.0f);
-                ImGui::Checkbox("Dim Video When Idle", &av.dimming);
+                ImGui::Checkbox(tr(lang, "Dim Video When Idle", "Escurecer ao Pausar", "Oscurecer en Pausa"), &av.dimming);
 
-                ImGui::Checkbox("Draw Snow Effect When Idle", &av.snow);
+                ImGui::Checkbox(tr(lang, "Draw Snow Effect When Idle", "Efeito Neve ao Pausar", "Efecto Nieve en Pausa"), &av.snow);
                 ImGui::SameLine(285.0f);
-                ImGui::Checkbox("Synchronize Video (VSync)", &av.video_blocking);
+                ImGui::Checkbox(tr(lang, "Synchronize Video (VSync)", "Sincronizar Vídeo (VSync)", "Sincronizar Video (VSync)"), &av.video_blocking);
 
                 ImGui::Spacing();
-                ImGui::TextColored(theme.sub, "Startup Window Mode");
+                ImGui::TextColored(theme.sub, "%s", tr(lang, "Startup Window Mode", "Modo de Janela Inicial", "Modo de Ventana Inicial"));
                 bool is_win = (av.startup_mode == 0);
                 bool is_max = (av.startup_mode == 1);
                 bool is_fs  = (av.startup_mode == 2);
-                if (ImGui::Checkbox("Windowed", &is_win))   av.startup_mode = 0;
+                if (ImGui::Checkbox(tr(lang, "Windowed", "Janela", "Ventana"), &is_win))   av.startup_mode = 0;
                 ImGui::SameLine(200.0f);
-                if (ImGui::Checkbox("Maximized", &is_max))  av.startup_mode = 1;
+                if (ImGui::Checkbox(tr(lang, "Maximized", "Maximizado", "Maximizado"), &is_max))  av.startup_mode = 1;
                 ImGui::SameLine(390.0f);
-                if (ImGui::Checkbox("Fullscreen", &is_fs))  av.startup_mode = 2;
+                if (ImGui::Checkbox(tr(lang, "Fullscreen", "Tela Cheia", "Pantalla Completa"), &is_fs))  av.startup_mode = 2;
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Audio")) {
+            if (ImGui::BeginTabItem(tr(lang, "Audio##Tab", "Áudio##Tab", "Audio##Tab"))) {
                 ImGui::Spacing();
-                ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "AUDIO SETTINGS", "CONFIGURAÇÕES DE ÁUDIO", "AJUSTES DE AUDIO"));
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "AUDIO SETTINGS", "CONFIGURAÇÕES DE ÁUDIO", "AJUSTES DE AUDIO"));
                 ImGui::Separator();
                 ImGui::Spacing();
 
-                ImGui::Checkbox("Mute Audio", &av.mute);
+                ImGui::Checkbox(tr(lang, "Mute Audio", "Silenciar Áudio", "Silenciar Audio"), &av.mute);
                 ImGui::SameLine(285.0f);
-                ImGui::Checkbox("Mute When Unfocused", &av.mute_unfocused);
+                ImGui::Checkbox(tr(lang, "Mute When Unfocused", "Silenciar em 2º Plano", "Silenciar sin Foco"), &av.mute_unfocused);
                 ImGui::SliderInt("Volume (%)", &av.volume, 0, 200);
-                ImGui::SliderInt("Balance (%)", &av.balance, 0, 100);
-                ImGui::Combo("Frequency", &av.freq_idx, kFreqLabels, IM_ARRAYSIZE(kFreqLabels));
-                ImGui::SliderInt("Latency (ms)", &av.latency, 0, 100);
+                ImGui::SliderInt(tr(lang, "Balance (%)", "Balanço (%)", "Balance (%)"), &av.balance, 0, 100);
+                ImGui::Combo(tr(lang, "Frequency", "Frequência", "Frecuencia"), &av.freq_idx, kFreqLabels, IM_ARRAYSIZE(kFreqLabels));
+                ImGui::SliderInt(tr(lang, "Latency (ms)", "Latência (ms)", "Latencia (ms)"), &av.latency, 0, 100);
                 ImGui::Spacing();
-                ImGui::Checkbox("Synchronize Audio", &av.audio_blocking);
+                ImGui::Checkbox(tr(lang, "Synchronize Audio", "Sincronizar Áudio", "Sincronizar Audio"), &av.audio_blocking);
                 ImGui::SameLine(285.0f);
-                ImGui::Checkbox("Dynamic Rate Control", &av.audio_dynamic);
+                ImGui::Checkbox(tr(lang, "Dynamic Rate Control", "Controle Dinâmico de Taxa", "Control Dinámico de Tasa"), &av.audio_dynamic);
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
@@ -387,7 +388,7 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-        if (ImGui::Button("Save & Close", ImVec2(140.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Save & Close##SetSave", "Salvar e Fechar##SetSave", "Guardar y Cerrar##SetSave"), ImVec2(150.0f, 34.0f))) {
             save_bsnes_av_settings(registry, av);
             loaded = false;
             state.active_modal = ModalType::None;
@@ -396,13 +397,13 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Cancel##SetCancel", "Cancelar##SetCancel", "Cancelar##SetCancel"), ImVec2(100.0f, 34.0f))) {
             loaded = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 150.0f);
-        if (ImGui::Button("Check Updates", ImVec2(150.0f, 34.0f))) {
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 165.0f);
+        if (ImGui::Button(tr(lang, "Check Updates##SetUpd", "Buscar Atualizações##SetUpd", "Buscar Actualizaciones##SetUpd"), ImVec2(165.0f, 34.0f))) {
             loaded = false;
             state.active_modal = ModalType::AutoUpdater;
             ImGui::CloseCurrentPopup();
@@ -462,9 +463,15 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
             ImGui::Dummy(ImVec2(24.0f, ImGui::GetTextLineHeight()));
             ImGui::SameLine(0.0f, 6.0f);
             if (opp_ping > 0) {
-                ImGui::TextColored(theme.sub, "Ping: %d ms   |   Ready for Match", opp_ping);
+                ImGui::TextColored(theme.sub, tr(state.profile.language_idx,
+                    "Ping: %d ms   |   Ready for Match",
+                    "Ping: %d ms   |   Pronto para Jogar",
+                    "Ping: %d ms   |   Listo para Jugar"), opp_ping);
             } else {
-                ImGui::TextColored(theme.sub, "Ping: -- ms   |   Ready for Match");
+                ImGui::TextColored(theme.sub, "%s", tr(state.profile.language_idx,
+                    "Ping: -- ms   |   Ready for Match",
+                    "Ping: -- ms   |   Pronto para Jogar",
+                    "Ping: -- ms   |   Listo para Jugar"));
             }
         }
         ImGui::EndChild();
@@ -489,10 +496,11 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
                 }
             }
 
+            const int lang = state.profile.language_idx;
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, "SELECT GAME (%zu ROMs)", available_roms.size());
+            ImGui::TextColored(theme.sub, tr(lang, "SELECT GAME (%zu ROMs)", "SELECIONAR JOGO (%zu ROMs)", "SELECCIONAR JUEGO (%zu ROMs)"), available_roms.size());
             ImGui::SameLine();
-            if (ImGui::SmallButton("Refresh")) {
+            if (ImGui::SmallButton(tr(lang, "Refresh##ChalRef", "Atualizar##ChalRef", "Actualizar##ChalRef"))) {
                 available_roms = registry.scan_roms(active_emu);
                 selected_rom_idx = -1;
             }
@@ -519,14 +527,20 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
             input_text_string("##ChallengeGame", state.challenge_draft.game_name, 256);
 
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, "INPUT DELAY (FRAMES)");
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "INPUT DELAY (FRAMES)", "ATRASO DE ENTRADA (FRAMES)", "RETRASO DE ENTRADA (FRAMES)"));
             stepper_box("##chal_delay_step", state.challenge_draft.delay_frames, 0, 7, theme);
 
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, "CONNECTION MODE");
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION MODE", "MODO DE CONEXÃO", "MODO DE CONEXIÓN"));
             const float mode_w = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
-            const char* mode_titles[2] = { "DIRECT P2P", "CLOUD RELAY" };
-            const char* mode_subs[2]   = { "Direct UDP (Lowest Latency)", "Routed via US/BR Relay" };
+            const char* mode_titles[2] = {
+                tr(lang, "DIRECT P2P", "P2P DIRETO", "P2P DIRECTO"),
+                tr(lang, "CLOUD RELAY", "RELAY NA NUVEM", "RELAY EN LA NUBE")
+            };
+            const char* mode_subs[2]   = {
+                tr(lang, "Direct UDP (Lowest Latency)", "UDP Direto (Menor Latência)", "UDP Directo (Menor Latencia)"),
+                tr(lang, "Routed via US/BR Relay", "Roteado via Relay US/BR", "Enrutado vía Relay US/BR")
+            };
             for (int m = 0; m < 2; ++m) {
                 if (m > 0) ImGui::SameLine(0.0f, 10.0f);
                 const bool is_sel = (state.challenge_draft.mode_idx == m);
@@ -565,9 +579,10 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
         }
         ImGui::Separator();
         ImGui::Spacing();
+        const int lang = state.profile.language_idx;
         const float avail_w = ImGui::GetContentRegionAvail().x;
         const bool can_send = !emus.empty() && !state.challenge_draft.game_name.empty() && chal_rom_ok;
-        if (ImGui::Button("Cancel", ImVec2(120.0f, 36.0f))) {
+        if (ImGui::Button(tr(lang, "Cancel##ChalCancel", "Cancelar##ChalCancel", "Cancelar##ChalCancel"), ImVec2(120.0f, 36.0f))) {
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
         }
@@ -576,7 +591,7 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-        if (ImGui::Button("Send Challenge", ImVec2(180.0f, 36.0f))) {
+        if (ImGui::Button(tr(lang, "Send Challenge##ChalSend", "Enviar Desafio##ChalSend", "Enviar Desafío##ChalSend"), ImVec2(180.0f, 36.0f))) {
             if (callbacks.on_send_challenge) callbacks.on_send_challenge(state.challenge_draft);
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -620,8 +635,9 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
         ImGui::BeginChild("##IncChallengerCard", ImVec2(0.0f, 66.0f), true,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         {
+            const int lang = state.profile.language_idx;
             ImGui::TextColored(theme.text, "%s", inc.challenger_name.c_str());
-            ImGui::TextColored(theme.green, "Challenged you to %s!", game_label.c_str());
+            ImGui::TextColored(theme.green, tr(lang, "Challenged you to %s!", "Desafiou você em %s!", "¡Te desafió a %s!"), game_label.c_str());
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -646,15 +662,16 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
             ImGui::SetColumnWidth(1, w * 0.26f);
             ImGui::SetColumnWidth(2, w * 0.26f);
 
-            ImGui::TextColored(theme.sub, "GAME");
+            const int lang = state.profile.language_idx;
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "GAME", "JOGO", "JUEGO"));
             ImGui::TextColored(theme.accent, "%s", game_label.c_str());
             ImGui::NextColumn();
 
-            ImGui::TextColored(theme.sub, "DELAY");
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "DELAY", "ATRASO", "RETRASO"));
             ImGui::TextColored(theme.text, "%d %s", inc.delay_frames, inc.delay_frames == 1 ? "frame" : "frames");
             ImGui::NextColumn();
 
-            ImGui::TextColored(theme.sub, "CONNECTION");
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION", "CONEXÃO", "CONEXIÓN"));
             ImGui::TextColored(inc.mode == "RELAY" ? theme.text : theme.accent, "%s", inc.mode.c_str());
             ImGui::Columns(1);
         }
@@ -667,8 +684,9 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
         }
         ImGui::Separator();
         ImGui::Spacing();
+        const int lang = state.profile.language_idx;
         const float avail_w = ImGui::GetContentRegionAvail().x;
-        if (ImGui::Button("Decline", ImVec2(140.0f, 38.0f))) {
+        if (ImGui::Button(tr(lang, "Decline##IncDec", "Recusar##IncDec", "Rechazar##IncDec"), ImVec2(140.0f, 38.0f))) {
             if (callbacks.on_decline_challenge) callbacks.on_decline_challenge();
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -678,7 +696,7 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-        if (ImGui::Button("Accept & Play", ImVec2(220.0f, 38.0f))) {
+        if (ImGui::Button(tr(lang, "Accept & Play##IncAcc", "Aceitar e Jogar##IncAcc", "Aceptar y Jugar##IncAcc"), ImVec2(220.0f, 38.0f))) {
             if (callbacks.on_accept_challenge) callbacks.on_accept_challenge(inc);
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -903,9 +921,10 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
             }
         }
 
-        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "CONTROLLER CONFIGURATION (SUPER NINTENDO)", "CONFIGURAÇÃO DE CONTROLE (SUPER NINTENDO)", "CONFIGURACIÓN DE MANDO (SUPER NINTENDO)"));
+        const int lang = state.profile.language_idx;
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "CONTROLLER CONFIGURATION (SUPER NINTENDO)", "CONFIGURAÇÃO DE CONTROLE (SUPER NINTENDO)", "CONFIGURACIÓN DE MANDO (SUPER NINTENDO)"));
         ImGui::SameLine();
-        ImGui::TextColored(theme.sub, "— PLAYER 1 SNES GAMEPAD");
+        ImGui::TextColored(theme.sub, "%s", tr(lang, "— PLAYER 1 SNES GAMEPAD", "— CONTROLE SNES JOGADOR 1", "— MANDO SNES JUGADOR 1"));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -967,21 +986,24 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
             ImGui::PopStyleColor();
         };
 
-        draw_group_card("##CtrlLeft", "DIRECTIONS & SYSTEM", 0);
+        draw_group_card("##CtrlLeft", tr(lang, "DIRECTIONS & SYSTEM", "DIRECIONAIS E SISTEMA", "DIRECCIONES Y SISTEMA"), 0);
         ImGui::SameLine(0.0f, 14.0f);
-        draw_group_card("##CtrlRight", "SNES ACTIONS", 6);
+        draw_group_card("##CtrlRight", tr(lang, "SNES ACTIONS", "AÇÕES SNES", "ACCIONES SNES"), 6);
 
         ImGui::Spacing();
         ImGui::Separator();
-        ImGui::TextColored(theme.sub, "Click a key pill to rebind (Keyboard or Gamepad). Del/Backspace clears. Esc cancels.");
+        ImGui::TextColored(theme.sub, "%s", tr(lang,
+            "Click a key pill to rebind (Keyboard or Gamepad). Del/Backspace clears. Esc cancels.",
+            "Clique em uma tecla para remapear (Teclado ou Controle). Del/Backspace limpa. Esc cancela.",
+            "Haz clic en una tecla para reasignar (Teclado o Mando). Supr/Retroceso borra. Esc cancela."));
         ImGui::Spacing();
 
-        if (ImGui::Button("Reset Defaults", ImVec2(140.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Reset Defaults##CtrlReset", "Restaurar Padrões##CtrlReset", "Restablecer##CtrlReset"), ImVec2(140.0f, 34.0f))) {
             for (int i = 0; i < 12; ++i) bindings[i] = kSnesControls[i].def_bind;
             polling_idx = -1;
         }
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 248.0f);
-        if (ImGui::Button("Cancel", ImVec2(100.0f, 34.0f))) {
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 258.0f);
+        if (ImGui::Button(tr(lang, "Cancel##CtrlCancel", "Cancelar##CtrlCancel", "Cancelar##CtrlCancel"), ImVec2(100.0f, 34.0f))) {
             loaded = false;
             polling_idx = -1;
             state.active_modal = ModalType::None;
@@ -991,7 +1013,7 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-        if (ImGui::Button("Save & Close", ImVec2(140.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Save & Close##CtrlSave", "Salvar e Fechar##CtrlSave", "Guardar y Cerrar##CtrlSave"), ImVec2(150.0f, 34.0f))) {
             save_snes_controls(registry, bindings);
             loaded = false;
             polling_idx = -1;
@@ -1017,17 +1039,18 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
     bool open = true;
     if (ImGui::BeginPopupModal("Player Profile##Modal5", &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "PLAYER PROFILE & APPEARANCE", "PERFIL E APARÊNCIA DO JOGADOR", "PERFIL Y APARIENCIA DEL JUGADOR"));
+        const int lang = state.profile.language_idx;
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "PLAYER PROFILE & APPEARANCE", "PERFIL E APARÊNCIA DO JOGADOR", "PERFIL Y APARIENCIA DEL JUGADOR"));
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::Checkbox("Available (Ready to Play)", &state.profile.available);
+        ImGui::Checkbox(tr(lang, "Available (Ready to Play)", "Disponível (Pronto para Jogar)", "Disponible (Listo para Jugar)"), &state.profile.available);
         ImGui::SameLine(280.0f);
-        ImGui::Checkbox("CHALLENGE SOUND", &state.profile.challenge_sound);
+        ImGui::Checkbox(tr(lang, "CHALLENGE SOUND", "SOM DE DESAFIO", "SONIDO DE DESAFÍO"), &state.profile.challenge_sound);
 
         char nick_buf[17];
         std::snprintf(nick_buf, sizeof(nick_buf), "%s", state.profile.nickname.c_str());
-        if (ImGui::InputText("Nickname (max 16)", nick_buf, sizeof(nick_buf))) {
+        if (ImGui::InputText(tr(lang, "Nickname (max 16)", "Apelido (máx 16)", "Apodo (máx 16)"), nick_buf, sizeof(nick_buf))) {
             state.profile.nickname = nick_buf;
             for (auto& p : state.players) {
                 if (p.is_self) {
@@ -1045,7 +1068,7 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
         }
 
         ImGui::Spacing();
-        ImGui::TextColored(theme.sub, "THEME");
+        ImGui::TextColored(theme.sub, "%s", tr(lang, "THEME", "TEMA", "TEMA"));
         ImGui::Spacing();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const auto& themes = get_all_themes();
@@ -1086,7 +1109,7 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 34.0f);
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button("Done", ImVec2(120.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Done##ProfDone", "Concluir##ProfDone", "Listo##ProfDone"), ImVec2(120.0f, 34.0f))) {
             if (callbacks.on_profile_saved) callbacks.on_profile_saved();
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -1393,7 +1416,9 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
         dl->AddLine(ImVec2(win_p0.x, win_p0.y + hdr_h), ImVec2(win_p0.x + win_w, win_p0.y + hdr_h), to_imu32(theme.border));
         dl->AddRect(win_p0, ImVec2(win_p0.x + win_w, win_p0.y + win_h), to_imu32(theme.border), 12.0f);
         dl->AddRectFilled(ImVec2(win_p0.x + 22.0f, win_p0.y + 16.0f), ImVec2(win_p0.x + 26.0f, win_p0.y + 38.0f), to_imu32(theme.accent));
-        dl->AddText(ImVec2(win_p0.x + 36.0f, win_p0.y + 15.0f), to_imu32(theme.text), "HOST SNES MATCH");
+        const int lang = state.profile.language_idx;
+        dl->AddText(ImVec2(win_p0.x + 36.0f, win_p0.y + 15.0f), to_imu32(theme.text),
+            tr(lang, "HOST SNES MATCH", "CRIAR SALA SNES", "CREAR SALA SNES"));
 
         // Close [x] button (centered)
         {
@@ -1437,19 +1462,26 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
             dl->AddRect(th0, th1, to_imu32(theme.border), 4.0f);
 
             dl->AddText(ImVec2(th1.x + 14.0f, cp0.y + 10.0f), to_imu32(theme.text), stem.c_str());
-            dl->AddText(ImVec2(th1.x + 14.0f, cp0.y + 34.0f), to_imu32(theme.sub), "bsnes-netplay  |  Ready to Host");
+            dl->AddText(ImVec2(th1.x + 14.0f, cp0.y + 34.0f), to_imu32(theme.sub),
+                tr(lang, "bsnes-netplay  |  Ready to Host", "bsnes-netplay  |  Pronto para Criar Sala", "bsnes-netplay  |  Listo para Crear Sala"));
             ImGui::Dummy(ImVec2(body_w, card_h));
         }
 
         ImGui::Dummy(ImVec2(0.0f, 12.0f));
 
         // 3. Connection Mode Cards (DIRECT P2P vs CLOUD RELAY)
-        ImGui::TextColored(theme.sub, "CONNECTION MODE");
+        ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION MODE", "MODO DE CONEXÃO", "MODO DE CONEXIÓN"));
         {
             const float mw = (body_w - 14.0f) * 0.5f;
             const float mh = 78.0f;
-            const char* titles[2] = { "DIRECT P2P", "CLOUD RELAY" };
-            const char* descs[2]  = { "Lowest latency direct UDP", "Fallback when NAT blocks P2P" };
+            const char* titles[2] = {
+                tr(lang, "DIRECT P2P", "P2P DIRETO", "P2P DIRECTO"),
+                tr(lang, "CLOUD RELAY", "RELAY NA NUVEM", "RELAY EN LA NUBE")
+            };
+            const char* descs[2]  = {
+                tr(lang, "Lowest latency direct UDP", "UDP direto de menor latência", "UDP directo de menor latencia"),
+                tr(lang, "Fallback when NAT blocks P2P", "Alternativa quando NAT bloqueia P2P", "Alternativa si NAT bloquea P2P")
+            };
             for (int m = 0; m < 2; ++m) {
                 if (m > 0) ImGui::SameLine(0.0f, 14.0f);
                 const bool is_sel = (draft.mode_idx == m);
@@ -1488,9 +1520,10 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
             const bool sact = ImGui::IsItemActive();
             const ImU32 sbg = sact ? IM_COL32(28, 173, 82, 255) : (shov ? IM_COL32(61, 219, 117, 255) : to_imu32(theme.green));
             dl->AddRectFilled(sbp0, ImVec2(sbp0.x + sbsz.x, sbp0.y + sbsz.y), sbg, 8.0f);
-            const ImVec2 sts = ImGui::CalcTextSize("Start Hosting");
+            const char* host_btn_lbl = tr(lang, "Start Hosting", "Abrir Sala", "Abrir Sala");
+            const ImVec2 sts = ImGui::CalcTextSize(host_btn_lbl);
             dl->AddText(ImVec2(sbp0.x + (sbsz.x - sts.x) * 0.5f, sbp0.y + (sbsz.y - sts.y) * 0.5f - 2.5f),
-                IM_COL32(10, 20, 14, 255), "Start Hosting");
+                IM_COL32(10, 20, 14, 255), host_btn_lbl);
             if (sclick) {
                 if (callbacks.on_confirm_host) callbacks.on_confirm_host(draft);
                 state.active_modal = ModalType::None;
@@ -1509,9 +1542,10 @@ void render_host_match_modal(LobbyState& state, const TextureAtlas& atlas, const
             dl->AddRectFilled(cbp0, ImVec2(cbp0.x + cbsz.x, cbp0.y + cbsz.y), cbg, 8.0f);
             dl->AddRect(cbp0, ImVec2(cbp0.x + cbsz.x, cbp0.y + cbsz.y),
                 chov ? to_imu32(theme.accent) : to_imu32(theme.border), 8.0f);
-            const ImVec2 cts = ImGui::CalcTextSize("Cancel");
+            const char* cancel_btn_lbl = tr(lang, "Cancel", "Cancelar", "Cancelar");
+            const ImVec2 cts = ImGui::CalcTextSize(cancel_btn_lbl);
             dl->AddText(ImVec2(cbp0.x + (cbsz.x - cts.x) * 0.5f, cbp0.y + (cbsz.y - cts.y) * 0.5f - 2.5f),
-                to_imu32(theme.text), "Cancel");
+                to_imu32(theme.text), cancel_btn_lbl);
             if (cclick) {
                 state.active_modal = ModalType::None;
                 ImGui::CloseCurrentPopup();
