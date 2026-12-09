@@ -91,31 +91,40 @@ auto Program::openRomSuperFamicom(string name, vfs::file::mode mode) -> shared_p
     }
   }
 
+  const bool disableSramForNetplay = netplayAutoStart || netplaySpectateMode || stressTestEnabled || netplay.mode != Netplay::Inactive;
+
   if(name == "save.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".srm"), mode);
   }
 
   if(name == "download.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".psr"), mode);
   }
 
   if(name == "time.rtc") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".rtc"), mode);
   }
 
   if(name == "arm6.data.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".srm"), mode);
   }
 
   if(name == "hg51bs169.data.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".srm"), mode);
   }
 
   if(name == "upd7725.data.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".srm"), mode);
   }
 
   if(name == "upd96050.data.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", superFamicom.location, ".srm"), mode);
   }
 
@@ -165,7 +174,10 @@ auto Program::openRomSufamiTurboA(string name, vfs::file::mode mode) -> shared_p
     return vfs::memory::file::open(sufamiTurboA.program.data(), sufamiTurboA.program.size());
   }
 
+  const bool disableSramForNetplay = netplayAutoStart || netplaySpectateMode || stressTestEnabled || netplay.mode != Netplay::Inactive;
+
   if(name == "save.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", sufamiTurboA.location, ".srm"), mode);
   }
 
@@ -177,7 +189,10 @@ auto Program::openRomSufamiTurboB(string name, vfs::file::mode mode) -> shared_p
     return vfs::memory::file::open(sufamiTurboB.program.data(), sufamiTurboB.program.size());
   }
 
+  const bool disableSramForNetplay = netplayAutoStart || netplaySpectateMode || stressTestEnabled || netplay.mode != Netplay::Inactive;
+
   if(name == "save.ram") {
+    if(disableSramForNetplay) return {};
     return vfs::fs::file::open(path("Saves", sufamiTurboB.location, ".srm"), mode);
   }
 
