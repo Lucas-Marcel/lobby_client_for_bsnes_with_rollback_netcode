@@ -962,8 +962,11 @@ void render_lobby_dashboard(
     // 2. OPEN HOSTS & LIVE MATCHES (+ Inferior MATCH ROOM when active)
     ImGui::BeginChild("##LiveMatchesCard", ImVec2(matches_w, body_h), true);
     {
+        const float card_h = ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetStyle().WindowPadding.y * 2.0f - 2.0f;
+        const float col_avail_y = ImGui::GetContentRegionAvail().y;
+        const float hdr_plus_one = ImGui::GetTextLineHeightWithSpacing() + card_h + 18.0f;
         const float top_list_h = state.match_room.active
-            ? std::max(std::round(120.0f * ui_scale), ImGui::GetContentRegionAvail().y * 0.46f)
+            ? std::min(col_avail_y * 0.34f, std::max(std::round(88.0f * ui_scale), hdr_plus_one))
             : 0.0f;
 
         ImGui::BeginChild("##MatchesTopList", ImVec2(0.0f, top_list_h), false);
@@ -989,10 +992,6 @@ void render_lobby_dashboard(
                         }
                     }
 
-                    const float card_h = std::max(
-                        ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + 4.0f,
-                        std::round(106.0f * ui_scale)
-                    );
                     const float join_w = std::round(78.0f * ui_scale);
                     const float join_h = ImGui::GetFrameHeight();
 
