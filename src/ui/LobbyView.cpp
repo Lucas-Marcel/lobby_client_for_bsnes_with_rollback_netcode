@@ -111,11 +111,12 @@ void draw_player_row(
     const PlayerInfo& player,
     const TextureAtlas& atlas,
     const ThemePalette& theme,
-    bool challengeable
+    bool challengeable,
+    float ui_scale = 1.0f
 ) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float row_w = ImGui::GetContentRegionAvail().x;
-    const float row_h = 44.0f;
+    const float row_h = std::max(30.0f, std::round(44.0f * ui_scale));
 
     ImGui::PushID(player.id.c_str());
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -129,15 +130,17 @@ void draw_player_row(
         ? to_imu32(theme.accent)
         : to_imu32(theme.border);
 
-    dl->AddRectFilled(p0, ImVec2(p0.x + row_w, p0.y + row_h), bg_col, 8.0f);
-    dl->AddRect(p0, ImVec2(p0.x + row_w, p0.y + row_h), bdr_col, 8.0f);
+    dl->AddRectFilled(p0, ImVec2(p0.x + row_w, p0.y + row_h), bg_col, 8.0f * ui_scale);
+    dl->AddRect(p0, ImVec2(p0.x + row_w, p0.y + row_h), bdr_col, 8.0f * ui_scale);
 
-    // Initials Badge (28x32)
-    const ImVec2 av_pos(p0.x + 8.0f, p0.y + 6.0f);
-    draw_player_badge(dl, av_pos, ImVec2(28.0f, 32.0f), player.name, player.avatar_idx, theme);
+    // Initials Badge
+    const float av_w = std::round(28.0f * ui_scale);
+    const float av_h = std::round(32.0f * ui_scale);
+    const ImVec2 av_pos(p0.x + std::round(8.0f * ui_scale), p0.y + (row_h - av_h) * 0.5f);
+    draw_player_badge(dl, av_pos, ImVec2(av_w, av_h), player.name, player.avatar_idx, theme);
 
-    // +12px gap after badge
-    const float text_x = av_pos.x + 28.0f + 12.0f;
+    // Gap after badge
+    const float text_x = av_pos.x + av_w + std::round(10.0f * ui_scale);
 
     const int lang = state.profile.language_idx;
     bool self_busy = state.match_room.active || state.is_hosting;
@@ -151,7 +154,9 @@ void draw_player_row(
     }
     const bool can_challenge_row = challengeable && !player.is_self && !self_busy;
 
-    float left_clip_x = p0.x + row_w - 36.0f;
+    const float flag_w = std::round(20.0f * ui_scale);
+    const float flag_h = std::round(13.0f * ui_scale);
+    float left_clip_x = p0.x + row_w - std::round(36.0f * ui_scale);
 
     // Right side: for other players show [Challenge] + Country Flag + Connection Bars + Ping (ms); for self only Country Flag
     if (!player.is_self) {
@@ -162,50 +167,51 @@ void draw_player_row(
             std::snprintf(ping_buf, sizeof(ping_buf), "--ms");
         }
         const ImVec2 ping_sz = ImGui::CalcTextSize(ping_buf);
-        const float ping_x = p0.x + row_w - ping_sz.x - 10.0f;
-        dl->AddText(ImVec2(ping_x, p0.y + (row_h - ping_sz.y) * 0.5f - 1.5f), to_imu32(theme.sub), ping_buf);
+        const float ping_x = p0.x + row_w - ping_sz.x - std::round(8.0f * ui_scale);
+        dl->AddText(ImVec2(ping_x, p0.y + (row_h - ping_sz.y) * 0.5f - 1.0f), to_imu32(theme.sub), ping_buf);
 
-        const float bars_x = ping_x - 24.0f;
-        draw_connection_bars(dl, ImVec2(bars_x, p0.y + 15.0f), player.ping_ms > 0 ? player.ping_ms : 999, theme);
+        const float bars_x = ping_x - std::round(22.0f * ui_scale);
+        draw_connection_bars(dl, ImVec2(bars_x, p0.y + (row_h - 13.0f) * 0.5f), player.ping_ms > 0 ? player.ping_ms : 999, theme);
 
-        const float flag_x = bars_x - 14.0f - 20.0f;
-        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
-        left_clip_x = flag_x - 8.0f;
+        const float flag_x = bars_x - std::round(10.0f * ui_scale) - flag_w;
+        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + (row_h - flag_h) * 0.5f), ImVec2(flag_w, flag_h), player.country, theme);
+        left_clip_x = flag_x - std::round(6.0f * ui_scale);
 
         if (can_challenge_row) {
             const char* chal_lbl = tr(lang, "Challenge", "Desafiar", "Desafiar");
             const ImVec2 chal_sz = ImGui::CalcTextSize(chal_lbl);
-            const float chal_w = chal_sz.x + 12.0f;
-            const float chal_h = 20.0f;
-            const float chal_x = flag_x - 8.0f - chal_w;
+            const float chal_pad_x = std::round(10.0f * ui_scale);
+            const float chal_w = chal_sz.x + chal_pad_x;
+            const float chal_h = std::max(16.0f, std::round(20.0f * ui_scale));
+            const float chal_x = flag_x - std::round(6.0f * ui_scale) - chal_w;
             const float chal_y = p0.y + (row_h - chal_h) * 0.5f;
             dl->AddRectFilled(
                 ImVec2(chal_x, chal_y),
                 ImVec2(chal_x + chal_w, chal_y + chal_h),
                 hovered ? to_imu32(theme.accent) : to_imu32(theme.panel_bg),
-                5.0f
+                5.0f * ui_scale
             );
             dl->AddRect(
                 ImVec2(chal_x, chal_y),
                 ImVec2(chal_x + chal_w, chal_y + chal_h),
                 hovered ? to_imu32(theme.accent) : to_imu32(theme.border),
-                5.0f
+                5.0f * ui_scale
             );
             dl->AddText(
-                ImVec2(chal_x + 6.0f, chal_y + (chal_h - chal_sz.y) * 0.5f - 1.0f),
+                ImVec2(chal_x + chal_pad_x * 0.5f, chal_y + (chal_h - chal_sz.y) * 0.5f - 1.0f),
                 hovered ? IM_COL32(10, 16, 24, 255) : to_imu32(theme.accent),
                 chal_lbl
             );
-            left_clip_x = chal_x - 6.0f;
+            left_clip_x = chal_x - std::round(5.0f * ui_scale);
         }
     } else {
-        const float flag_x = p0.x + row_w - 10.0f - 20.0f;
-        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
-        left_clip_x = flag_x - 8.0f;
+        const float flag_x = p0.x + row_w - std::round(8.0f * ui_scale) - flag_w;
+        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + (row_h - flag_h) * 0.5f), ImVec2(flag_w, flag_h), player.country, theme);
+        left_clip_x = flag_x - std::round(6.0f * ui_scale);
     }
 
     dl->PushClipRect(ImVec2(text_x, p0.y + 1.0f), ImVec2(std::max(text_x + 20.0f, left_clip_x), p0.y + row_h - 1.0f), true);
-    dl->AddText(ImVec2(text_x, p0.y + 3.0f), to_imu32(theme.text), player.name.c_str());
+    dl->AddText(ImVec2(text_x, p0.y + std::round(3.0f * ui_scale)), to_imu32(theme.text), player.name.c_str());
 
     const char* tag = player.is_self
         ? tr(lang, "(YOU)", "(VOCÊ)", "(TÚ)")
@@ -217,7 +223,7 @@ void draw_player_row(
     const ImU32 tag_col = player.is_self
         ? to_imu32(theme.accent)
         : (player.status == PlayerStatus::Available ? to_imu32(theme.green) : to_imu32(theme.sub));
-    dl->AddText(ImVec2(text_x, p0.y + 21.0f), tag_col, tag);
+    dl->AddText(ImVec2(text_x, p0.y + std::round(21.0f * ui_scale)), tag_col, tag);
     dl->PopClipRect();
 
     if (challengeable && !player.is_self) {
@@ -812,9 +818,9 @@ void render_lobby_dashboard(
 
         // Top-right translation / language icon button (EN / PT / ES)
         {
-            const float lang_w = 58.0f;
-            const float lang_h = 26.0f;
-            ImGui::SetCursorPos(ImVec2(total_w - lang_w - 10.0f, 8.0f));
+            const float lang_w = std::round(58.0f * ui_scale);
+            const float lang_h = std::round(26.0f * ui_scale);
+            ImGui::SetCursorPos(ImVec2(total_w - lang_w - std::round(10.0f * ui_scale), std::round(8.0f * ui_scale)));
             ImDrawList* ldl = ImGui::GetWindowDrawList();
             const ImVec2 lp0 = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##LangToggleBtn", ImVec2(lang_w, lang_h))) {
@@ -822,13 +828,13 @@ void render_lobby_dashboard(
             }
             const bool lhov = ImGui::IsItemHovered();
             ldl->AddRectFilled(lp0, ImVec2(lp0.x + lang_w, lp0.y + lang_h),
-                lhov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f);
+                lhov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f * ui_scale);
             ldl->AddRect(lp0, ImVec2(lp0.x + lang_w, lp0.y + lang_h),
-                lhov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f);
+                lhov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f * ui_scale);
 
             // Procedural globe icon on the left
-            const float gr = 6.5f;
-            const ImVec2 gc(lp0.x + 14.0f, lp0.y + lang_h * 0.5f);
+            const float gr = 6.5f * ui_scale;
+            const ImVec2 gc(lp0.x + std::round(14.0f * ui_scale), lp0.y + lang_h * 0.5f);
             const ImU32 gcol = lhov ? to_imu32(theme.accent) : to_imu32(theme.sub);
             ldl->AddCircle(gc, gr, gcol, 20, 1.4f);
             ldl->AddLine(ImVec2(gc.x - gr, gc.y), ImVec2(gc.x + gr, gc.y), gcol, 1.1f);
@@ -838,7 +844,8 @@ void render_lobby_dashboard(
 
             const char* code = lang_short_code(lang);
             const ImVec2 cts = ImGui::CalcTextSize(code);
-            ldl->AddText(ImVec2(lp0.x + 26.0f + (lang_w - 30.0f - cts.x) * 0.5f, lp0.y + (lang_h - cts.y) * 0.5f - 1.0f),
+            const float code_x0 = lp0.x + std::round(24.0f * ui_scale);
+            ldl->AddText(ImVec2(code_x0 + (lp0.x + lang_w - code_x0 - cts.x) * 0.5f, lp0.y + (lang_h - cts.y) * 0.5f - 1.0f),
                 lhov ? to_imu32(theme.text) : to_imu32(theme.sub), code);
 
             if (lhov) {
@@ -923,7 +930,7 @@ void render_lobby_dashboard(
         }
         ImGui::EndChild();
 
-        const float send_w = 80.0f;
+        const float send_w = std::round(80.0f * ui_scale);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - send_w - 8.0f);
         const bool enter_pressed = ImGui::InputTextWithHint(
             "##ChatInput",
@@ -953,7 +960,7 @@ void render_lobby_dashboard(
     ImGui::BeginChild("##LiveMatchesCard", ImVec2(matches_w, body_h), true);
     {
         const float top_list_h = state.match_room.active
-            ? std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.48f)
+            ? std::max(std::round(120.0f * ui_scale), ImGui::GetContentRegionAvail().y * 0.46f)
             : 0.0f;
 
         ImGui::BeginChild("##MatchesTopList", ImVec2(0.0f, top_list_h), false);
@@ -979,8 +986,11 @@ void render_lobby_dashboard(
                         }
                     }
 
-                    const float card_h = 106.0f;
-                    const float join_w = 78.0f;
+                    const float card_h = std::max(
+                        ImGui::GetTextLineHeightWithSpacing() * 3.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + 4.0f,
+                        std::round(106.0f * ui_scale)
+                    );
+                    const float join_w = std::round(78.0f * ui_scale);
                     const float join_h = ImGui::GetFrameHeight();
 
                     ImGui::PushID(host.host_id.c_str());
@@ -994,21 +1004,23 @@ void render_lobby_dashboard(
                         const float win_w = ImGui::GetWindowSize().x;
                         const float pad_x = ImGui::GetStyle().WindowPadding.x;
                         const float right_x = win_w - pad_x - join_w;
+                        const float flag_w = std::round(20.0f * ui_scale);
+                        const float flag_h = std::round(13.0f * ui_scale);
 
                         // Line 1: Host player name + country flag right after name
                         ImGui::TextColored(theme.text, "%s", host.host_name.c_str());
-                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
                         const ImVec2 flag_pos = ImGui::GetCursorScreenPos();
-                        const float flag_y_off = (ImGui::GetTextLineHeight() - 13.0f) * 0.5f;
+                        const float flag_y_off = (ImGui::GetTextLineHeight() - flag_h) * 0.5f;
                         draw_country_flag(
                             ImGui::GetWindowDrawList(),
                             atlas,
                             ImVec2(flag_pos.x, flag_pos.y + flag_y_off),
-                            ImVec2(20.0f, 13.0f),
+                            ImVec2(flag_w, flag_h),
                             host_country,
                             theme
                         );
-                        ImGui::Dummy(ImVec2(20.0f, ImGui::GetTextLineHeight()));
+                        ImGui::Dummy(ImVec2(flag_w, ImGui::GetTextLineHeight()));
 
                         // Line 2: Emulator & game
                         const std::string stem = std::filesystem::path(host.game).stem().string();
@@ -1194,9 +1206,9 @@ void render_lobby_dashboard(
                 ImGui::PopStyleColor();
 
                 const float avail_w = ImGui::GetContentRegionAvail().x;
-                const float send_w = 68.0f;
-                const float row_gap = 6.0f;
-                ImGui::SetNextItemWidth(std::max(80.0f, avail_w - send_w - row_gap));
+                const float send_w = std::round(68.0f * ui_scale);
+                const float row_gap = std::round(6.0f * ui_scale);
+                ImGui::SetNextItemWidth(std::max(60.0f, avail_w - send_w - row_gap));
                 const bool r_enter = ImGui::InputTextWithHint(
                     "##RoomChatInput",
                     tr(lang, "Talk in room...", "Conversar na sala...", "Hablar en la sala..."),
@@ -1218,9 +1230,9 @@ void render_lobby_dashboard(
                 }
 
                 // Start Match & Leave buttons aligned flush with chat box edges
-                const float leave_w = 88.0f;
-                const float btn_gap = 8.0f;
-                const float start_w = std::max(100.0f, avail_w - leave_w - btn_gap);
+                const float leave_w = std::round(88.0f * ui_scale);
+                const float btn_gap = std::round(8.0f * ui_scale);
+                const float start_w = std::max(std::round(80.0f * ui_scale), avail_w - leave_w - btn_gap);
                 const bool can_start = mr.is_host && !mr.guest_name.empty();
                 if (!can_start) ImGui::BeginDisabled();
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -1260,7 +1272,7 @@ void render_lobby_dashboard(
             ImGui::TextColored(theme.green, "%s", tr(lang, "AVAILABLE", "DISPONÍVEL", "DISPONIBLE"));
             for (const auto& p : state.players) {
                 if (p.status == PlayerStatus::Available) {
-                    draw_player_row(state, p, atlas, theme, true);
+                    draw_player_row(state, p, atlas, theme, true, ui_scale);
                 }
             }
 
@@ -1268,15 +1280,16 @@ void render_lobby_dashboard(
             ImGui::Separator();
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
             if (atlas.icon_spectators) {
-                ImGui::Image(reinterpret_cast<ImTextureID>(atlas.icon_spectators), ImVec2(24.0f, 24.0f));
-                ImGui::SameLine(0.0f, 6.0f);
+                const float sp_sz = std::round(24.0f * ui_scale);
+                ImGui::Image(reinterpret_cast<ImTextureID>(atlas.icon_spectators), ImVec2(sp_sz, sp_sz));
+                ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
             }
             ImGui::TextColored(theme.accent, "%s", tr(lang, "PLAYING", "JOGANDO", "JUGANDO"));
             ImDrawList* pdl = ImGui::GetWindowDrawList();
             for (const auto& match : state.live_matches) {
                 ImGui::PushID(match.id.c_str());
                 const float mw = ImGui::GetContentRegionAvail().x;
-                const float mh = 44.0f;
+                const float mh = std::max(30.0f, std::round(44.0f * ui_scale));
                 const ImVec2 mp0 = ImGui::GetCursorScreenPos();
                 ImGui::InvisibleButton("##match_row", ImVec2(mw, mh));
                 const bool mhov = ImGui::IsItemHovered();
@@ -1374,7 +1387,7 @@ void render_lobby_dashboard(
             ImGui::TextColored(theme.sub, "%s", tr(lang, "UNAVAILABLE", "INDISPONÍVEL", "NO DISPONIBLE"));
             for (const auto& p : state.players) {
                 if (p.status != PlayerStatus::Available) {
-                    draw_player_row(state, p, atlas, theme, false);
+                    draw_player_row(state, p, atlas, theme, false, ui_scale);
                 }
             }
         }
