@@ -21,6 +21,7 @@ CloseApplications=yes
 CloseApplicationsFilter=rollback_client.exe,bsnes.exe
 RestartApplications=no
 UninstallDisplayIcon={app}\rollback_client.exe
+SetupIconFile=..\assets\icons\bbattle.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

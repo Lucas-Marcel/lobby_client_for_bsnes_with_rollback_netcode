@@ -59,6 +59,7 @@ target_link_libraries(rollback_client
 )
 
 if(WIN32)
+    target_sources(rollback_client PRIVATE src/app/app_icon.rc)
     target_link_libraries(rollback_client PRIVATE ws2_32 winhttp)
 endif()
 

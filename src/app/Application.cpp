@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <SDL_syswm.h>
 #endif
 
 #include <imgui.h>
@@ -195,6 +196,20 @@ bool Application::init(const std::string& title, int width, int height) {
         std::cerr << "[Application] SDL_CreateWindow failed: " << SDL_GetError() << '\n';
         return false;
     }
+#ifdef _WIN32
+    {
+        SDL_SysWMinfo wmInfo{};
+        SDL_VERSION(&wmInfo.version);
+        if (SDL_GetWindowWMInfo(m_window, &wmInfo)) {
+            HWND hwnd = wmInfo.info.win.window;
+            HINSTANCE hInst = GetModuleHandleA(nullptr);
+            HICON hBig = static_cast<HICON>(LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON, 256, 256, LR_SHARED));
+            HICON hSmall = static_cast<HICON>(LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON, 32, 32, LR_SHARED));
+            if (hBig) SendMessageA(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hBig));
+            if (hSmall) SendMessageA(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hSmall));
+        }
+    }
+#endif
     std::cout << "[Application] v" << ROLLBACK_CLIENT_APP_VERSION << " (rev " << ROLLBACK_CLIENT_BUILD_REV << ")\n";
 
     m_renderer = SDL_CreateRenderer(
