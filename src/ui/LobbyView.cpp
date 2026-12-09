@@ -1033,13 +1033,14 @@ void render_lobby_dashboard(
                         ImGui::TextColored(theme.muted, "%s: %df  |  Ping: %dms",
                             tr(lang, "Delay", "Atraso", "Retraso"), host.delay_frames, host_ping);
 
-                        // Right side: Green Join button (or Waiting) vertically centered in the card
+                        // Right side: Green Join button (or Waiting) aligned at top-right with Line 1 so it never overlaps Line 2
+                        const float pad_y = ImGui::GetStyle().WindowPadding.y;
                         if (host.is_self) {
                             const char* wait_lbl = tr(lang, "Waiting", "Aguardando", "Esperando");
                             const float wait_w = ImGui::CalcTextSize(wait_lbl).x;
                             ImGui::SetCursorPos(ImVec2(
                                 win_w - pad_x - wait_w,
-                                (card_h - ImGui::GetTextLineHeight()) * 0.5f
+                                pad_y
                             ));
                             ImGui::TextColored(theme.sub, "%s", wait_lbl);
                         } else {
@@ -1068,7 +1069,7 @@ void render_lobby_dashboard(
                                 join_err = translate_rom_reason(lang, join_err);
                             }
 
-                            ImGui::SetCursorPos(ImVec2(right_x, (card_h - join_h) * 0.5f));
+                            ImGui::SetCursorPos(ImVec2(right_x, std::max(2.0f, pad_y - 2.0f)));
                             if (!join_rom_ok) ImGui::BeginDisabled();
                             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
                             ImGui::PushStyleColor(ImGuiCol_Button, join_rom_ok ? theme.green : theme.card_bg);
