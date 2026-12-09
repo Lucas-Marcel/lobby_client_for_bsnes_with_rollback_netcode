@@ -939,9 +939,7 @@ void render_lobby_dashboard(
         ImGui::EndChild();
 
         const float send_w = std::round(80.0f * ui_scale);
-        const float send_h = ImGui::GetFrameHeight();
         const float row_y = ImGui::GetCursorPosY();
-        const float send_y_off = std::max(0.0f, (chat_input_h - send_h) * 0.5f);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - send_w - 8.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, chat_pad_y));
         const bool enter_pressed = ImGui::InputTextWithHint(
@@ -956,8 +954,11 @@ void render_lobby_dashboard(
             ImGui::SetKeyboardFocusHere(-1);
         }
         ImGui::SameLine();
-        ImGui::SetCursorPosY(row_y + send_y_off);
-        const bool send_clicked = ImGui::Button(tr(lang, "Send##LobbySend", "Enviar##LobbySend", "Enviar##LobbySend"), ImVec2(send_w, send_h));
+        ImGui::SetCursorPosY(row_y);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.42f));
+        const bool send_clicked = ImGui::Button(tr(lang, "Send##LobbySend", "Enviar##LobbySend", "Enviar##LobbySend"), ImVec2(send_w, chat_input_h));
+        ImGui::PopStyleVar(2);
         if ((enter_pressed || send_clicked) && state.chat_input[0] != '\0') {
             if (callbacks.on_send_chat) {
                 callbacks.on_send_chat(state.chat_input);

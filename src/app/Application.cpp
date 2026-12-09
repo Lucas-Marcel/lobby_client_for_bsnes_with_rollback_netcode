@@ -179,6 +179,52 @@ Application::~Application() {
     SDL_Quit();
 }
 
+#ifdef _WIN32
+namespace {
+void apply_dark_titlebar(SDL_Window* win) {
+    if (!win) return;
+    SDL_SysWMinfo wmInfo{};
+    SDL_VERSION(&wmInfo.version);
+    if (!SDL_GetWindowWMInfo(win, &wmInfo)) return;
+    HWND hwnd = wmInfo.info.win.window;
+    if (HMODULE hUx = LoadLibraryA("uxtheme.dll")) {
+        using PFN_SetPreferredAppMode = int(WINAPI*)(int);
+        using PFN_AllowDarkModeForWindow = BOOL(WINAPI*)(HWND, BOOL);
+        using PFN_FlushMenuThemes = void(WINAPI*)();
+        if (auto pPreferred = reinterpret_cast<PFN_SetPreferredAppMode>(
+                reinterpret_cast<void*>(GetProcAddress(hUx, MAKEINTRESOURCEA(135))))) {
+            pPreferred(2); // ForceDark
+        }
+        if (auto pAllowWin = reinterpret_cast<PFN_AllowDarkModeForWindow>(
+                reinterpret_cast<void*>(GetProcAddress(hUx, MAKEINTRESOURCEA(133))))) {
+            pAllowWin(hwnd, TRUE);
+        }
+        if (auto pFlush = reinterpret_cast<PFN_FlushMenuThemes>(
+                reinterpret_cast<void*>(GetProcAddress(hUx, MAKEINTRESOURCEA(136))))) {
+            pFlush();
+        }
+        FreeLibrary(hUx);
+    }
+    if (HMODULE hDwm = LoadLibraryA("dwmapi.dll")) {
+        using PFN_DwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        if (auto pDwmSetAttr = reinterpret_cast<PFN_DwmSetWindowAttribute>(
+                reinterpret_cast<void*>(GetProcAddress(hDwm, "DwmSetWindowAttribute")))) {
+            const BOOL dark = TRUE;
+            pDwmSetAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+            pDwmSetAttr(hwnd, 19 /* pre-20H1 dark mode */, &dark, sizeof(dark));
+            const COLORREF black_caption = RGB(0, 0, 0);
+            pDwmSetAttr(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &black_caption, sizeof(black_caption));
+            const COLORREF white_text = RGB(240, 244, 248);
+            pDwmSetAttr(hwnd, 36 /* DWMWA_TEXT_COLOR */, &white_text, sizeof(white_text));
+        }
+        FreeLibrary(hDwm);
+    }
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+} // namespace
+#endif
+
 bool Application::init(const std::string& title, int width, int height) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
         std::cerr << "[Application] SDL_Init failed: " << SDL_GetError() << '\n';
@@ -208,20 +254,7 @@ bool Application::init(const std::string& title, int width, int height) {
             HICON hSmall = static_cast<HICON>(LoadImageA(hInst, MAKEINTRESOURCEA(101), IMAGE_ICON, 32, 32, LR_SHARED));
             if (hBig) SendMessageA(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hBig));
             if (hSmall) SendMessageA(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hSmall));
-            if (HMODULE hDwm = LoadLibraryA("dwmapi.dll")) {
-                using PFN_DwmSetWindowAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-                auto pDwmSetAttr = reinterpret_cast<PFN_DwmSetWindowAttribute>(
-                    GetProcAddress(hDwm, "DwmSetWindowAttribute"));
-                if (pDwmSetAttr) {
-                    const BOOL dark = TRUE;
-                    pDwmSetAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
-                    const COLORREF black_caption = RGB(0, 0, 0);
-                    pDwmSetAttr(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &black_caption, sizeof(black_caption));
-                    const COLORREF white_text = RGB(240, 244, 248);
-                    pDwmSetAttr(hwnd, 36 /* DWMWA_TEXT_COLOR */, &white_text, sizeof(white_text));
-                }
-                FreeLibrary(hDwm);
-            }
+            apply_dark_titlebar(m_window);
         }
     }
 #endif
@@ -432,6 +465,9 @@ bool Application::init(const std::string& title, int width, int height) {
     render();
     SDL_ShowWindow(m_window);
     SDL_MaximizeWindow(m_window);
+#ifdef _WIN32
+    apply_dark_titlebar(m_window);
+#endif
     m_updater.start_check(m_lobby.profile.server_host);
 
     m_running = true;
