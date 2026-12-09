@@ -106,6 +106,7 @@ void load_persisted_profile(ui::LobbyState& lobby) {
         lobby.profile.available = j.value("available", lobby.profile.available);
         lobby.profile.challenge_sound = j.value("challenge_sound", lobby.profile.challenge_sound);
         lobby.profile.default_delay = std::clamp(j.value("default_delay", lobby.profile.default_delay), 0, 8);
+        lobby.profile.language_idx = std::clamp(j.value("language_idx", lobby.profile.language_idx), 0, 2);
     } catch (...) {
     }
 }
@@ -123,7 +124,8 @@ void save_persisted_profile(const ui::UserProfile& profile) {
             {"avatar_idx", profile.avatar_idx},
             {"available", profile.available},
             {"challenge_sound", profile.challenge_sound},
-            {"default_delay", profile.default_delay}
+            {"default_delay", profile.default_delay},
+            {"language_idx", profile.language_idx}
         };
         std::ofstream ofs(p, std::ios::trunc);
         if (ofs.is_open()) {
@@ -608,6 +610,10 @@ void Application::render() {
         } else {
             m_lobby.chat_messages.push_back({current_hhmm(), m_lobby.profile.nickname, msg, false});
         }
+    };
+    lobby_cb.on_language_changed = [this](int lang_idx) {
+        m_lobby.profile.language_idx = std::clamp(lang_idx, 0, 2);
+        save_persisted_profile(m_lobby.profile);
     };
 
     ui::ModalCallbacks modal_cb;

@@ -1,4 +1,5 @@
 #include "ui/Modals.hpp"
+#include "ui/I18n.hpp"
 #include "core/AppVersion.hpp"
 #include "ui/FileDialogs.hpp"
 #include "ui/LobbyView.hpp"
@@ -322,7 +323,7 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
         if (ImGui::BeginTabBar("##SettingsTabs")) {
             if (ImGui::BeginTabItem("Video")) {
                 ImGui::Spacing();
-                ImGui::TextColored(theme.accent, "VIDEO SETTINGS");
+                ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "VIDEO SETTINGS", "CONFIGURAÇÕES DE VÍDEO", "AJUSTES DE VIDEO"));
                 ImGui::Separator();
                 ImGui::Spacing();
 
@@ -360,7 +361,7 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
 
             if (ImGui::BeginTabItem("Audio")) {
                 ImGui::Spacing();
-                ImGui::TextColored(theme.accent, "AUDIO SETTINGS");
+                ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "AUDIO SETTINGS", "CONFIGURAÇÕES DE ÁUDIO", "AJUSTES DE AUDIO"));
                 ImGui::Separator();
                 ImGui::Spacing();
 
@@ -446,7 +447,7 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
             }
         }
 
-        ImGui::TextColored(theme.accent, "CHALLENGE PLAYER");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "CHALLENGE PLAYER", "DESAFIAR JOGADOR", "DESAFIAR JUGADOR"));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -610,7 +611,7 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
         const std::string stem = std::filesystem::path(inc.game).stem().string();
         const std::string game_label = stem.empty() ? inc.game : stem;
 
-        ImGui::TextColored(theme.accent, "INCOMING CHALLENGE");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "INCOMING CHALLENGE", "DESAFIO RECEBIDO", "DESAFÍO RECIBIDO"));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -902,7 +903,7 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
             }
         }
 
-        ImGui::TextColored(theme.accent, "CONTROLLER CONFIGURATION (SUPER NINTENDO)");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "CONTROLLER CONFIGURATION (SUPER NINTENDO)", "CONFIGURAÇÃO DE CONTROLE (SUPER NINTENDO)", "CONFIGURACIÓN DE MANDO (SUPER NINTENDO)"));
         ImGui::SameLine();
         ImGui::TextColored(theme.sub, "— PLAYER 1 SNES GAMEPAD");
         ImGui::Separator();
@@ -1016,7 +1017,7 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
     bool open = true;
     if (ImGui::BeginPopupModal("Player Profile##Modal5", &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::TextColored(theme.accent, "PLAYER PROFILE & APPEARANCE");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "PLAYER PROFILE & APPEARANCE", "PERFIL E APARÊNCIA DO JOGADOR", "PERFIL Y APARIENCIA DEL JUGADOR"));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -1108,7 +1109,7 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
     bool open = true;
     if (ImGui::BeginPopupModal("Auto-Updater##Modal6", mandatory ? nullptr : &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::TextColored(theme.accent, "CLIENT AUTO-UPDATER");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "CLIENT AUTO-UPDATER", "ATUALIZADOR DO CLIENTE", "ACTUALIZADOR DEL CLIENTE"));
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::Text("Current Version: v%s", ROLLBACK_CLIENT_APP_VERSION);
@@ -1190,7 +1191,7 @@ void render_replays_modal(LobbyState& state, const ThemePalette& theme, const Mo
     center_next_modal(640.0f, 420.0f);
     bool open = true;
     if (ImGui::BeginPopupModal("Replays Browser##Modal7", &open, ImGuiWindowFlags_NoResize)) {
-        ImGui::TextColored(theme.accent, ".MREP REPLAYS BROWSER");
+        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, ".MREP REPLAYS BROWSER", "NAVEGADOR DE REPLAYS .MREP", "NAVEGADOR DE REPLAYS .MREP"));
         ImGui::Separator();
         ImGui::Spacing();
 
