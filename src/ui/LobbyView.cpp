@@ -137,22 +137,22 @@ void draw_player_row(
 
     // +12px gap after badge
     const float text_x = av_pos.x + 28.0f + 12.0f;
-    dl->AddText(ImVec2(text_x, p0.y + 3.0f), to_imu32(theme.text), player.name.c_str());
 
     const int lang = state.profile.language_idx;
-    const char* tag = player.is_self
-        ? tr(lang, "(YOU)", "(VOCÊ)", "(TÚ)")
-        : (player.status == PlayerStatus::Available
-            ? tr(lang, "AVAILABLE", "DISPONÍVEL", "DISPONIBLE")
-            : (player.status == PlayerStatus::Playing
-                ? tr(lang, "PLAYING", "JOGANDO", "JUGANDO")
-                : tr(lang, "UNAVAILABLE", "INDISPONÍVEL", "NO DISPONIBLE")));
-    const ImU32 tag_col = player.is_self
-        ? to_imu32(theme.accent)
-        : (player.status == PlayerStatus::Available ? to_imu32(theme.green) : to_imu32(theme.sub));
-    dl->AddText(ImVec2(text_x, p0.y + 21.0f), tag_col, tag);
+    bool self_busy = state.match_room.active || state.is_hosting;
+    if (!self_busy) {
+        for (const auto& sp : state.players) {
+            if (sp.is_self && sp.status != PlayerStatus::Available) {
+                self_busy = true;
+                break;
+            }
+        }
+    }
+    const bool can_challenge_row = challengeable && !player.is_self && !self_busy;
 
-    // Right side: for other players show Ping (ms) + Connection Bars + Country Flag; for self only Country Flag
+    float left_clip_x = p0.x + row_w - 36.0f;
+
+    // Right side: for other players show [Challenge] + Country Flag + Connection Bars + Ping (ms); for self only Country Flag
     if (!player.is_self) {
         char ping_buf[16];
         if (player.ping_ms > 0) {
@@ -169,21 +169,57 @@ void draw_player_row(
 
         const float flag_x = bars_x - 14.0f - 20.0f;
         draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
+        left_clip_x = flag_x - 8.0f;
+
+        if (can_challenge_row) {
+            const char* chal_lbl = tr(lang, "Challenge", "Desafiar", "Desafiar");
+            const ImVec2 chal_sz = ImGui::CalcTextSize(chal_lbl);
+            const float chal_w = chal_sz.x + 12.0f;
+            const float chal_h = 20.0f;
+            const float chal_x = flag_x - 8.0f - chal_w;
+            const float chal_y = p0.y + (row_h - chal_h) * 0.5f;
+            dl->AddRectFilled(
+                ImVec2(chal_x, chal_y),
+                ImVec2(chal_x + chal_w, chal_y + chal_h),
+                hovered ? to_imu32(theme.accent) : to_imu32(theme.panel_bg),
+                5.0f
+            );
+            dl->AddRect(
+                ImVec2(chal_x, chal_y),
+                ImVec2(chal_x + chal_w, chal_y + chal_h),
+                hovered ? to_imu32(theme.accent) : to_imu32(theme.border),
+                5.0f
+            );
+            dl->AddText(
+                ImVec2(chal_x + 6.0f, chal_y + (chal_h - chal_sz.y) * 0.5f - 1.0f),
+                hovered ? IM_COL32(10, 16, 24, 255) : to_imu32(theme.accent),
+                chal_lbl
+            );
+            left_clip_x = chal_x - 6.0f;
+        }
     } else {
         const float flag_x = p0.x + row_w - 10.0f - 20.0f;
         draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
+        left_clip_x = flag_x - 8.0f;
     }
 
+    dl->PushClipRect(ImVec2(text_x, p0.y + 1.0f), ImVec2(std::max(text_x + 20.0f, left_clip_x), p0.y + row_h - 1.0f), true);
+    dl->AddText(ImVec2(text_x, p0.y + 3.0f), to_imu32(theme.text), player.name.c_str());
+
+    const char* tag = player.is_self
+        ? tr(lang, "(YOU)", "(VOCÊ)", "(TÚ)")
+        : (player.status == PlayerStatus::Available
+            ? tr(lang, "AVAILABLE", "DISPONÍVEL", "DISPONIBLE")
+            : (player.status == PlayerStatus::Playing
+                ? tr(lang, "PLAYING", "JOGANDO", "JUGANDO")
+                : tr(lang, "UNAVAILABLE", "INDISPONÍVEL", "NO DISPONIBLE")));
+    const ImU32 tag_col = player.is_self
+        ? to_imu32(theme.accent)
+        : (player.status == PlayerStatus::Available ? to_imu32(theme.green) : to_imu32(theme.sub));
+    dl->AddText(ImVec2(text_x, p0.y + 21.0f), tag_col, tag);
+    dl->PopClipRect();
+
     if (challengeable && !player.is_self) {
-        bool self_busy = state.match_room.active || state.is_hosting;
-        if (!self_busy) {
-            for (const auto& sp : state.players) {
-                if (sp.is_self && sp.status != PlayerStatus::Available) {
-                    self_busy = true;
-                    break;
-                }
-            }
-        }
         if (!self_busy) {
             if (clicked) {
                 state.challenge_draft.target_player_id = player.id;
