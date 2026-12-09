@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 
 #include "ui/LobbyState.hpp"
 
@@ -77,7 +78,7 @@ public:
         bool is_host
     );
 
-    void set_in_match(bool in_match) { m_in_match = in_match; }
+    void set_in_match(bool in_match);
     bool is_connected() const { return m_connected; }
     bool is_stun_confirmed() const { return m_stun_confirmed; }
 
@@ -86,13 +87,25 @@ private:
     void send_login(const ui::LobbyState& state);
     void handle_line(const std::string& line, ui::LobbyState& state);
     void send_json_line(const std::string& json_str);
+    void ensure_probe_socket();
+    void close_probe_socket();
+    void poll_p2p_pings(ui::LobbyState& state);
+    void refresh_player_pings(ui::LobbyState& state);
+
+    struct PeerPingState {
+        int direct_ping_ms = 0;
+        std::chrono::steady_clock::time_point last_direct_pong{};
+    };
 
     uintptr_t m_socket = ~static_cast<uintptr_t>(0);
+    uintptr_t m_probe_sock = ~static_cast<uintptr_t>(0);
     bool m_wsa_init = false;
     bool m_connected = false;
     bool m_connecting = false;
     bool m_stun_confirmed = false;
     bool m_in_match = false;
+    int m_self_server_ping_ms = 0;
+    int m_last_reported_ping_ms = 0;
     std::string m_self_name;
     std::string m_my_id;
     std::string m_public_ip;
@@ -102,6 +115,8 @@ private:
     std::chrono::steady_clock::time_point m_last_attempt{};
     std::chrono::steady_clock::time_point m_last_stun{};
     std::chrono::steady_clock::time_point m_last_tcp_ping{};
+    std::chrono::steady_clock::time_point m_last_p2p_ping{};
+    std::unordered_map<std::string, PeerPingState> m_peer_pings;
     LobbyClientCallbacks m_callbacks;
 };
 

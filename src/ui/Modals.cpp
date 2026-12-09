@@ -438,7 +438,7 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
         }
 
         // Look up opponent ping if available
-        int opp_ping = 24;
+        int opp_ping = 0;
         for (const auto& p : state.players) {
             if (p.id == state.challenge_draft.target_player_id || p.name == state.challenge_draft.target_player_name) {
                 opp_ping = p.ping_ms;
@@ -457,10 +457,14 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
         {
             ImGui::TextColored(theme.text, "%s", state.challenge_draft.target_player_name.c_str());
             const ImVec2 bars_pos = ImGui::GetCursorScreenPos();
-            draw_connection_bars(ImGui::GetWindowDrawList(), ImVec2(bars_pos.x, bars_pos.y + 3.0f), opp_ping, theme);
+            draw_connection_bars(ImGui::GetWindowDrawList(), ImVec2(bars_pos.x, bars_pos.y + 3.0f), opp_ping > 0 ? opp_ping : 999, theme);
             ImGui::Dummy(ImVec2(24.0f, ImGui::GetTextLineHeight()));
             ImGui::SameLine(0.0f, 6.0f);
-            ImGui::TextColored(theme.sub, "Ping: %d ms   |   Ready for Match", opp_ping);
+            if (opp_ping > 0) {
+                ImGui::TextColored(theme.sub, "Ping: %d ms   |   Ready for Match", opp_ping);
+            } else {
+                ImGui::TextColored(theme.sub, "Ping: -- ms   |   Ready for Match");
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();

@@ -70,7 +70,7 @@ class ClientSession:
         self.status = "AVAILABLE"
         self.country = ""
         self.avatar = 0
-        self.ping_ms = 24
+        self.ping_ms = 0
 
         self.opponent_id: Optional[str] = None
         self.match_game = ""
@@ -286,6 +286,9 @@ class RollbackLobbyServer:
                     "country": s.country or "US",
                     "avatar": s.avatar,
                     "ping": s.ping_ms,
+                    "p2p_ip": s.stun_ip or s.ip,
+                    "p2p_port": s.stun_port if s.stun_port > 0 else 7000,
+                    "lan_ip": s.lan_ip or s.ip,
                 })
         await self.broadcast_room(room, {"type": "PLAYERS", "players": players})
 
@@ -538,6 +541,18 @@ class RollbackLobbyServer:
         mtype = msg.get("type", "")
 
         if mtype == "PING":
+            if "ts" in msg:
+                await session.send({"type": "PONG", "ts": msg["ts"]})
+            return
+
+        if mtype == "PING_REPORT":
+            try:
+                reported = max(1, min(999, int(msg.get("ping", 0))))
+            except (TypeError, ValueError):
+                return
+            if reported > 0 and (session.ping_ms == 0 or abs(reported - session.ping_ms) >= 2):
+                session.ping_ms = reported
+                await self.broadcast_player_list(session.room)
             return
 
         if mtype == "LOGIN":

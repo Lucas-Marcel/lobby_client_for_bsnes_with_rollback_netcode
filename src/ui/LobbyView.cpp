@@ -151,18 +151,27 @@ void draw_player_row(
         : (player.status == PlayerStatus::Available ? to_imu32(theme.green) : to_imu32(theme.sub));
     dl->AddText(ImVec2(text_x, p0.y + 21.0f), tag_col, tag);
 
-    // Right side: Ping (ms) + Connection Bars + 14px gap + Country Flag (20x13)
-    char ping_buf[16];
-    std::snprintf(ping_buf, sizeof(ping_buf), "%dms", player.ping_ms);
-    const ImVec2 ping_sz = ImGui::CalcTextSize(ping_buf);
-    const float ping_x = p0.x + row_w - ping_sz.x - 10.0f;
-    dl->AddText(ImVec2(ping_x, p0.y + (row_h - ping_sz.y) * 0.5f - 1.5f), to_imu32(theme.sub), ping_buf);
+    // Right side: for other players show Ping (ms) + Connection Bars + Country Flag; for self only Country Flag
+    if (!player.is_self) {
+        char ping_buf[16];
+        if (player.ping_ms > 0) {
+            std::snprintf(ping_buf, sizeof(ping_buf), "%dms", player.ping_ms);
+        } else {
+            std::snprintf(ping_buf, sizeof(ping_buf), "--ms");
+        }
+        const ImVec2 ping_sz = ImGui::CalcTextSize(ping_buf);
+        const float ping_x = p0.x + row_w - ping_sz.x - 10.0f;
+        dl->AddText(ImVec2(ping_x, p0.y + (row_h - ping_sz.y) * 0.5f - 1.5f), to_imu32(theme.sub), ping_buf);
 
-    const float bars_x = ping_x - 24.0f;
-    draw_connection_bars(dl, ImVec2(bars_x, p0.y + 15.0f), player.ping_ms, theme);
+        const float bars_x = ping_x - 24.0f;
+        draw_connection_bars(dl, ImVec2(bars_x, p0.y + 15.0f), player.ping_ms > 0 ? player.ping_ms : 999, theme);
 
-    const float flag_x = bars_x - 14.0f - 20.0f;
-    draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
+        const float flag_x = bars_x - 14.0f - 20.0f;
+        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
+    } else {
+        const float flag_x = p0.x + row_w - 10.0f - 20.0f;
+        draw_country_flag(dl, atlas, ImVec2(flag_x, p0.y + 16.0f), ImVec2(20.0f, 13.0f), player.country, theme);
+    }
 
     if (challengeable && !player.is_self) {
         bool self_busy = state.match_room.active || state.is_hosting;

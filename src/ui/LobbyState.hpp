@@ -34,7 +34,11 @@ struct PlayerInfo {
     std::string country = "BR";
     int avatar_idx = 0; // 0..21
     PlayerStatus status = PlayerStatus::Available;
-    int ping_ms = 24;
+    int ping_ms = 0;
+    int server_ping_ms = 0;
+    std::string p2p_ip;
+    int p2p_port = 7000;
+    std::string lan_ip;
     bool is_self = false;
     std::string emulator = "MAME";
     std::string game = "umk3";
