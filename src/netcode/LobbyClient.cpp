@@ -310,6 +310,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
 
     const std::string type = msg.value("type", "");
     if (type == "WELCOME") {
+        const std::string assigned_name = msg.value("name", "");
         {
             std::lock_guard<std::mutex> lk(m_ping_mtx);
             m_my_id = msg.value("id", "");
@@ -319,6 +320,17 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             }
             m_server_udp_port = msg.value("udp_port", 7005);
         }
+        if (!assigned_name.empty() && assigned_name != m_self_name) {
+            const std::string prev_name = m_self_name;
+            m_self_name = assigned_name;
+            state.profile.nickname = assigned_name;
+            state.chat_messages.push_back({
+                hhmm_now(),
+                "SYSTEM",
+                "Nickname '" + prev_name + "' is in use; connected as '" + assigned_name + "'.",
+                true
+            });
+        }
         state.open_hosts.clear();
         state.live_matches.clear();
         state.chat_messages.push_back({hhmm_now(), "SYSTEM", "Connected to Rollback Lobby.", true});
@@ -326,6 +338,20 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         m_last_tcp_ping = std::chrono::steady_clock::now();
         if (!m_in_match) {
             start_ping_worker();
+        }
+    } else if (type == "NAME_ASSIGNED") {
+        const std::string assigned_name = msg.value("name", "");
+        if (!assigned_name.empty() && assigned_name != m_self_name) {
+            const std::string prev_name = m_self_name;
+            m_self_name = assigned_name;
+            state.profile.nickname = assigned_name;
+            state.chat_messages.push_back({
+                hhmm_now(),
+                "SYSTEM",
+                "Nickname '" + prev_name + "' is in use; renamed to '" + assigned_name + "'.",
+                true
+            });
+            state.scroll_chat_to_bottom = true;
         }
     } else if (type == "PONG") {
         // TCP keepalive reply (server RTT is measured on UDP STUN_PONG without frame jitter)

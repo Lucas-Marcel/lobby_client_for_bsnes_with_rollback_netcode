@@ -546,6 +546,25 @@ class RollbackLobbyServer:
         await self.broadcast_live_matches(host_sess.room)
         await self.broadcast_player_list(host_sess.room)
 
+    def make_unique_name(self, room: str, desired: str, exclude_cid: str = "") -> str:
+        base = (desired or "Player").strip()[:16] or "Player"
+        taken = set()
+        for cid in self.rooms.get(room, ()):
+            if cid == exclude_cid:
+                continue
+            es = self.clients.get(cid)
+            if es and not es.is_relay_node and es.name:
+                taken.add(es.name.lower())
+        if base.lower() not in taken:
+            return base
+        idx = 2
+        while True:
+            suffix = f"_{idx}"
+            candidate = f"{base[:max(1, 16 - len(suffix))]}{suffix}"
+            if candidate.lower() not in taken:
+                return candidate
+            idx += 1
+
     async def handle_message(self, session: ClientSession, msg: dict):
         mtype = msg.get("type", "")
 
@@ -565,8 +584,9 @@ class RollbackLobbyServer:
             return
 
         if mtype == "LOGIN":
-            session.name = str(msg.get("name", "Player")).strip()[:16] or "Player"
+            desired_name = str(msg.get("name", "Player")).strip()[:16] or "Player"
             session.room = str(msg.get("room", "rollback-main"))
+            session.name = self.make_unique_name(session.room, desired_name, session.client_id)
             session.status = str(msg.get("status", "AVAILABLE"))
             session.lan_ip = str(msg.get("lan_ip", session.ip))
             session.avatar = int(msg.get("avatar", 0))
@@ -575,16 +595,6 @@ class RollbackLobbyServer:
                 session.country = str(msg.get("country", "BR")) or "BR"
             else:
                 asyncio.create_task(self.resolve_country(session, session.ip))
-
-            # Evict duplicate names only within the same room
-            for eid, es in list(self.clients.items()):
-                if eid != session.client_id and not es.is_relay_node and es.room == session.room and es.name == session.name:
-                    try:
-                        es.writer.close()
-                    except Exception:
-                        pass
-                    self.clients.pop(eid, None)
-                    self.rooms.get(es.room, set()).discard(eid)
 
             self.rooms.setdefault(session.room, set()).add(session.client_id)
             await session.send({
@@ -611,7 +621,10 @@ class RollbackLobbyServer:
         elif mtype == "PROFILE_UPDATE":
             new_name = str(msg.get("name", "")).strip()[:16]
             if new_name:
-                session.name = new_name
+                unique_name = self.make_unique_name(session.room, new_name, session.client_id)
+                session.name = unique_name
+                if unique_name != new_name:
+                    await session.send({"type": "NAME_ASSIGNED", "name": unique_name})
             if "status" in msg and not (session.hosting_game or session.room_partner_id):
                 session.status = str(msg.get("status", "AVAILABLE"))
             if "avatar" in msg:
