@@ -1162,6 +1162,7 @@ class RollbackLobbyServer:
                     sess.stun_port = port
                     if changed:
                         logger.info(f"STUN: {sess.name} ({cid}) -> {ip}:{port}")
+                        asyncio.create_task(self.broadcast_player_list(sess.room))
                     await sess.send({"type": "STUN_ACK", "stun_ip": ip, "stun_port": port})
             await asyncio.sleep(0.05)
 

@@ -84,15 +84,38 @@ static int make_udp_socket(uint16_t port) {
 
 static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr_in *src, uint64_t t_ms) {
     if (len >= 11 && memcmp(buf, "STUN_PROBE:", 11) == 0) {
-        sendto(g_fd, "STUN_PONG", 9, 0, (const struct sockaddr *)src, sizeof(*src));
-        char cid[64];
-        size_t clen = (size_t)(len - 11);
-        if (clen >= sizeof(cid)) clen = sizeof(cid) - 1;
-        memcpy(cid, buf + 11, clen);
-        cid[clen] = '\0';
-        while (clen > 0 && (cid[clen - 1] == '\n' || cid[clen - 1] == '\r' || cid[clen - 1] == ' ')) {
-            cid[--clen] = '\0';
+        char raw[192];
+        size_t rlen = (size_t)(len - 11);
+        if (rlen >= sizeof(raw)) rlen = sizeof(raw) - 1;
+        memcpy(raw, buf + 11, rlen);
+        raw[rlen] = '\0';
+        while (rlen > 0 && (raw[rlen - 1] == '\n' || raw[rlen - 1] == '\r' || raw[rlen - 1] == ' ')) {
+            raw[--rlen] = '\0';
         }
+        char cid[64];
+        const char *c1 = strchr(raw, ':');
+        size_t clen = c1 ? (size_t)(c1 - raw) : rlen;
+        if (clen >= sizeof(cid)) clen = sizeof(cid) - 1;
+        memcpy(cid, raw, clen);
+        cid[clen] = '\0';
+
+        const char *ts_part = NULL;
+        if (c1) {
+            const char *c2 = strchr(c1 + 1, ':');
+            if (c2 && c2[1] != '\0') {
+                ts_part = c2 + 1;
+            }
+        }
+        if (ts_part) {
+            char pong[96];
+            int plen = snprintf(pong, sizeof(pong), "STUN_PONG:%s", ts_part);
+            if (plen > 0) {
+                sendto(g_fd, pong, (size_t)plen, 0, (const struct sockaddr *)src, sizeof(*src));
+            }
+        } else {
+            sendto(g_fd, "STUN_PONG", 9, 0, (const struct sockaddr *)src, sizeof(*src));
+        }
+
         pthread_mutex_lock(&g_lock);
         int next_tail = (g_stun_tail + 1) % MAX_STUN_QUEUE;
         if (next_tail != g_stun_head) {
