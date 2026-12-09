@@ -78,6 +78,7 @@ LobbyClient::LobbyClient() {
 }
 
 LobbyClient::~LobbyClient() {
+    stop_ping_worker();
 #ifdef _WIN32
     if (m_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
         closesocket(static_cast<SOCKET>(m_socket));
@@ -95,22 +96,26 @@ void LobbyClient::set_callbacks(LobbyClientCallbacks callbacks) {
 }
 
 void LobbyClient::disconnect(ui::LobbyState& state) {
+    stop_ping_worker();
 #ifdef _WIN32
     if (m_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
         closesocket(static_cast<SOCKET>(m_socket));
         m_socket = static_cast<uintptr_t>(INVALID_SOCKET);
     }
-    close_probe_socket();
 #endif
     m_connected = false;
     m_connecting = false;
     m_stun_confirmed = false;
     m_in_match = false;
-    m_self_server_ping_ms = 0;
-    m_last_reported_ping_ms = 0;
-    m_peer_pings.clear();
-    m_my_id.clear();
-    m_public_ip.clear();
+    {
+        std::lock_guard<std::mutex> lk(m_ping_mtx);
+        m_self_server_ping_ms = 0;
+        m_last_reported_ping_ms = 0;
+        m_peer_targets.clear();
+        m_peer_pings.clear();
+        m_my_id.clear();
+        m_public_ip.clear();
+    }
     m_recv_buf.clear();
     state.connected = false;
 }
@@ -118,10 +123,7 @@ void LobbyClient::disconnect(ui::LobbyState& state) {
 void LobbyClient::set_in_match(bool in_match) {
     m_in_match = in_match;
     if (in_match) {
-        close_probe_socket();
-    } else {
-        m_last_stun = {};
-        m_last_p2p_ping = {};
+        stop_ping_worker();
     }
 }
 
@@ -130,7 +132,6 @@ void LobbyClient::send_login(const ui::LobbyState& state) {
     m_self_name = state.profile.nickname;
     m_server_host = state.profile.server_host;
     m_stun_confirmed = false;
-    m_last_stun = {};
 
     nlohmann::json login = {
         {"type", "LOGIN"},
@@ -240,26 +241,27 @@ void LobbyClient::poll(ui::LobbyState& state) {
         return;
     }
 
-    // Periodic STUN probe / NAT keepalive + direct P2P UDP ping probes
+    // Start/maintain dedicated low-jitter UDP ping & STUN worker while in lobby
     const auto now = std::chrono::steady_clock::now();
     if (!m_in_match && !m_my_id.empty()) {
-        ensure_probe_socket();
-        const int stun_interval = m_stun_confirmed ? 15 : 2;
-        if (m_last_stun.time_since_epoch().count() == 0 ||
-            std::chrono::duration_cast<std::chrono::seconds>(now - m_last_stun).count() >= stun_interval) {
-            m_last_stun = now;
-            send_stun_probe(state);
+        start_ping_worker();
+        int srv_ping = 0;
+        {
+            std::lock_guard<std::mutex> lk(m_ping_mtx);
+            srv_ping = m_self_server_ping_ms;
         }
-        poll_p2p_pings(state);
+        if (srv_ping > 0 && (m_last_reported_ping_ms == 0 || std::abs(srv_ping - m_last_reported_ping_ms) >= 2)) {
+            m_last_reported_ping_ms = srv_ping;
+            send_json_line(nlohmann::json({{"type", "PING_REPORT"}, {"ping", srv_ping}}).dump());
+        }
+        refresh_player_pings(state);
     }
 
-    // Periodic TCP RTT measurement + heartbeat (every 5s in lobby, 15s during match)
-    const int tcp_ping_interval = m_in_match ? 15 : 5;
+    // Periodic TCP heartbeat (15s) so CGNAT/NAT never drops idle TCP
     if (m_last_tcp_ping.time_since_epoch().count() == 0 ||
-        std::chrono::duration_cast<std::chrono::seconds>(now - m_last_tcp_ping).count() >= tcp_ping_interval) {
+        std::chrono::duration_cast<std::chrono::seconds>(now - m_last_tcp_ping).count() >= 15) {
         m_last_tcp_ping = now;
-        const auto ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        send_json_line(nlohmann::json({{"type", "PING"}, {"ts", ts_ms}}).dump());
+        send_json_line("{\"type\":\"PING\"}");
     }
 
     char buf[4096];
@@ -308,37 +310,27 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
 
     const std::string type = msg.value("type", "");
     if (type == "WELCOME") {
-        m_my_id = msg.value("id", "");
-        const std::string ip = msg.value("ip", "");
-        if (!ip.empty()) {
-            m_public_ip = ip;
+        {
+            std::lock_guard<std::mutex> lk(m_ping_mtx);
+            m_my_id = msg.value("id", "");
+            const std::string ip = msg.value("ip", "");
+            if (!ip.empty()) {
+                m_public_ip = ip;
+            }
+            m_server_udp_port = msg.value("udp_port", 7005);
         }
-        m_server_udp_port = msg.value("udp_port", 7005);
         state.open_hosts.clear();
         state.live_matches.clear();
         state.chat_messages.push_back({hhmm_now(), "SYSTEM", "Connected to Rollback Lobby.", true});
         state.scroll_chat_to_bottom = true;
-        m_last_stun = std::chrono::steady_clock::now();
-        m_last_tcp_ping = m_last_stun;
-        send_stun_probe(state);
-        const auto ts_ms = std::chrono::duration_cast<std::chrono::milliseconds>(m_last_stun.time_since_epoch()).count();
-        send_json_line(nlohmann::json({{"type", "PING"}, {"ts", ts_ms}}).dump());
-    } else if (type == "PONG") {
-        if (msg.contains("ts") && msg["ts"].is_number_integer()) {
-            const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()
-            ).count();
-            const int rtt = static_cast<int>(std::clamp<int64_t>(now_ms - msg["ts"].get<int64_t>(), 1, 999));
-            m_self_server_ping_ms = (m_self_server_ping_ms == 0)
-                ? rtt
-                : ((m_self_server_ping_ms * 2 + rtt) / 3);
-            if (m_last_reported_ping_ms == 0 || std::abs(m_self_server_ping_ms - m_last_reported_ping_ms) >= 2) {
-                m_last_reported_ping_ms = m_self_server_ping_ms;
-                send_json_line(nlohmann::json({{"type", "PING_REPORT"}, {"ping", m_self_server_ping_ms}}).dump());
-            }
-            refresh_player_pings(state);
+        m_last_tcp_ping = std::chrono::steady_clock::now();
+        if (!m_in_match) {
+            start_ping_worker();
         }
+    } else if (type == "PONG") {
+        // TCP keepalive reply (server RTT is measured on UDP STUN_PONG without frame jitter)
     } else if (type == "STUN_ACK") {
+        std::lock_guard<std::mutex> lk(m_ping_mtx);
         m_stun_confirmed = true;
         const std::string stun_ip = msg.value("stun_ip", "");
         if (!stun_ip.empty()) {
@@ -346,6 +338,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         }
     } else if (type == "PLAYERS" && msg.contains("players") && msg["players"].is_array()) {
         state.players.clear();
+        std::vector<PeerTarget> targets;
         for (const auto& item : msg["players"]) {
             ui::PlayerInfo p;
             p.id             = item.value("id", "");
@@ -356,9 +349,17 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             p.p2p_ip         = item.value("p2p_ip", "");
             p.p2p_port       = item.value("p2p_port", 7000);
             p.lan_ip         = item.value("lan_ip", "");
+            p.lan_port       = item.value("lan_port", 7000);
             p.status         = parse_status(item.value("status", "AVAILABLE"));
             p.is_self        = (p.name == m_self_name);
+            if (!p.is_self && !p.p2p_ip.empty()) {
+                targets.push_back({p.id, p.p2p_ip, p.p2p_port, p.lan_ip, p.lan_port});
+            }
             state.players.push_back(std::move(p));
+        }
+        {
+            std::lock_guard<std::mutex> lk(m_ping_mtx);
+            m_peer_targets = std::move(targets);
         }
         refresh_player_pings(state);
     } else if (type == "CHAT") {
@@ -593,41 +594,24 @@ void LobbyClient::send_match_finish() {
     send_json_line(nlohmann::json({{"type", "MATCH_FINISH"}}).dump());
 }
 
-void LobbyClient::ensure_probe_socket() {
+void LobbyClient::start_ping_worker() {
 #ifdef _WIN32
-    if (!m_wsa_init || m_probe_sock != static_cast<uintptr_t>(INVALID_SOCKET)) return;
-    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == INVALID_SOCKET) return;
-    int opt = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
-    u_long nonblock = 1;
-    ioctlsocket(s, FIONBIO, &nonblock);
-    sockaddr_in local_bind{};
-    local_bind.sin_family = AF_INET;
-    local_bind.sin_port = htons(7000);
-    local_bind.sin_addr.s_addr = INADDR_ANY;
-    if (bind(s, reinterpret_cast<sockaddr*>(&local_bind), sizeof(local_bind)) != 0) {
-        local_bind.sin_port = 0;
-        if (bind(s, reinterpret_cast<sockaddr*>(&local_bind), sizeof(local_bind)) != 0) {
-            closesocket(s);
-            return;
-        }
-    }
-    m_probe_sock = static_cast<uintptr_t>(s);
+    if (!m_wsa_init || m_ping_running.load()) return;
+    m_ping_running.store(true);
+    m_ping_thread = std::thread(&LobbyClient::ping_worker_loop, this);
 #endif
 }
 
-void LobbyClient::close_probe_socket() {
-#ifdef _WIN32
-    if (m_probe_sock != static_cast<uintptr_t>(INVALID_SOCKET)) {
-        closesocket(static_cast<SOCKET>(m_probe_sock));
-        m_probe_sock = static_cast<uintptr_t>(INVALID_SOCKET);
+void LobbyClient::stop_ping_worker() {
+    m_ping_running.store(false);
+    if (m_ping_thread.joinable()) {
+        m_ping_thread.join();
     }
-#endif
 }
 
 void LobbyClient::refresh_player_pings(ui::LobbyState& state) {
     const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(m_ping_mtx);
     for (auto& p : state.players) {
         if (p.is_self) {
             p.ping_ms = 0;
@@ -647,92 +631,153 @@ void LobbyClient::refresh_player_pings(ui::LobbyState& state) {
     }
 }
 
-void LobbyClient::poll_p2p_pings(ui::LobbyState& state) {
+void LobbyClient::ping_worker_loop() {
 #ifdef _WIN32
-    if (m_probe_sock == static_cast<uintptr_t>(INVALID_SOCKET) || m_my_id.empty()) return;
-    SOCKET s = static_cast<SOCKET>(m_probe_sock);
-    const auto now = std::chrono::steady_clock::now();
-    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        m_ping_running.store(false);
+        return;
+    }
+    u_long nonblock = 1;
+    ioctlsocket(s, FIONBIO, &nonblock);
 
-    char buf[128];
-    sockaddr_in from{};
-    int from_len = sizeof(from);
-    bool updated = false;
-    for (;;) {
-        const int n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &from_len);
-        if (n <= 0) break;
-        buf[n] = '\0';
-        std::string pkt(buf, static_cast<size_t>(n));
-        if (pkt.rfind("P2P_PING:", 0) == 0) {
-            const size_t c2 = pkt.find(':', 9);
-            if (c2 != std::string::npos) {
-                const std::string reply = "P2P_PONG:" + m_my_id + ":" + pkt.substr(c2 + 1);
-                sendto(s, reply.data(), static_cast<int>(reply.size()), 0,
-                       reinterpret_cast<const sockaddr*>(&from), from_len);
+    // Bind port 7000 exclusively if free; otherwise bind an ephemeral port (no SO_REUSEADDR)
+    // so multiple instances on the same PC each get a unique UDP port and receive replies cleanly.
+    sockaddr_in local_bind{};
+    local_bind.sin_family = AF_INET;
+    local_bind.sin_port = htons(7000);
+    local_bind.sin_addr.s_addr = INADDR_ANY;
+    if (bind(s, reinterpret_cast<sockaddr*>(&local_bind), sizeof(local_bind)) != 0) {
+        local_bind.sin_port = 0;
+        if (bind(s, reinterpret_cast<sockaddr*>(&local_bind), sizeof(local_bind)) != 0) {
+            closesocket(s);
+            m_ping_running.store(false);
+            return;
+        }
+    }
+    int local_port = 7000;
+    {
+        sockaddr_in bound_addr{};
+        int blen = sizeof(bound_addr);
+        if (getsockname(s, reinterpret_cast<sockaddr*>(&bound_addr), &blen) == 0) {
+            local_port = ntohs(bound_addr.sin_port);
+        }
+    }
+
+    std::chrono::steady_clock::time_point last_stun{};
+    std::chrono::steady_clock::time_point last_p2p{};
+
+    while (m_ping_running.load()) {
+        std::string server_host;
+        int server_udp_port = 7005;
+        std::string my_id;
+        std::string public_ip;
+        bool stun_ok = false;
+        std::vector<PeerTarget> targets;
+        {
+            std::lock_guard<std::mutex> lk(m_ping_mtx);
+            server_host = m_server_host;
+            server_udp_port = m_server_udp_port;
+            my_id = m_my_id;
+            public_ip = m_public_ip;
+            stun_ok = m_stun_confirmed;
+            targets = m_peer_targets;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+
+        if (!my_id.empty() && !server_host.empty()) {
+            const int stun_interval = stun_ok ? 15 : 2;
+            if (last_stun.time_since_epoch().count() == 0 ||
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_stun).count() >= stun_interval) {
+                last_stun = now;
+                sockaddr_in srv_addr{};
+                if (resolve_udp_endpoint(server_host, server_udp_port, srv_addr)) {
+                    const std::string payload = "STUN_PROBE:" + my_id + ":" + std::to_string(local_port) + ":" + std::to_string(now_ms);
+                    sendto(s, payload.data(), static_cast<int>(payload.size()), 0,
+                           reinterpret_cast<const sockaddr*>(&srv_addr), sizeof(srv_addr));
+                }
             }
-        } else if (pkt.rfind("P2P_PONG:", 0) == 0) {
-            const size_t c2 = pkt.find(':', 9);
-            if (c2 != std::string::npos) {
-                const std::string peer_id = pkt.substr(9, c2 - 9);
-                try {
-                    const int64_t sent_ms = std::stoll(pkt.substr(c2 + 1));
-                    const int rtt = static_cast<int>(std::clamp<int64_t>(now_ms - sent_ms, 1, 999));
-                    auto& ps = m_peer_pings[peer_id];
-                    ps.direct_ping_ms = (ps.direct_ping_ms == 0) ? rtt : ((ps.direct_ping_ms * 2 + rtt) / 3);
-                    ps.last_direct_pong = now;
-                    updated = true;
-                } catch (...) {
+
+            if (last_p2p.time_since_epoch().count() == 0 ||
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_p2p).count() >= 3) {
+                last_p2p = now;
+                const std::string payload = "P2P_PING:" + my_id + ":" + std::to_string(now_ms);
+                for (const auto& t : targets) {
+                    if (t.p2p_ip.empty()) continue;
+                    const bool same_public = (!t.lan_ip.empty() && !public_ip.empty() && t.p2p_ip == public_ip);
+                    const std::string& target_ip = same_public ? t.lan_ip : t.p2p_ip;
+                    const int target_port = same_public
+                        ? (t.lan_port > 0 ? t.lan_port : 7000)
+                        : (t.p2p_port > 0 ? t.p2p_port : 7000);
+                    sockaddr_in peer_addr{};
+                    if (resolve_udp_endpoint(target_ip, target_port, peer_addr)) {
+                        sendto(s, payload.data(), static_cast<int>(payload.size()), 0,
+                               reinterpret_cast<const sockaddr*>(&peer_addr), sizeof(peer_addr));
+                    }
                 }
             }
         }
-        from_len = sizeof(from);
-    }
 
-    if (m_last_p2p_ping.time_since_epoch().count() == 0 ||
-        std::chrono::duration_cast<std::chrono::seconds>(now - m_last_p2p_ping).count() >= 3) {
-        m_last_p2p_ping = now;
-        const std::string payload = "P2P_PING:" + m_my_id + ":" + std::to_string(now_ms);
-        for (const auto& p : state.players) {
-            if (p.is_self || p.p2p_ip.empty()) continue;
-            const bool same_public = (!p.lan_ip.empty() && !m_public_ip.empty() && p.p2p_ip == m_public_ip);
-            const std::string& target_ip = same_public ? p.lan_ip : p.p2p_ip;
-            const int target_port = same_public ? 7000 : (p.p2p_port > 0 ? p.p2p_port : 7000);
-            sockaddr_in peer_addr{};
-            if (resolve_udp_endpoint(target_ip, target_port, peer_addr)) {
-                sendto(s, payload.data(), static_cast<int>(payload.size()), 0,
-                       reinterpret_cast<const sockaddr*>(&peer_addr), sizeof(peer_addr));
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(s, &rfds);
+        timeval tv{0, 50000}; // 50ms select wait: zero frame-rate latency inflation
+        if (select(0, &rfds, nullptr, nullptr, &tv) > 0 && FD_ISSET(s, &rfds)) {
+            char buf[128];
+            sockaddr_in from{};
+            int from_len = sizeof(from);
+            for (;;) {
+                const int n = recvfrom(s, buf, sizeof(buf) - 1, 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+                if (n <= 0) break;
+                const auto recv_now = std::chrono::steady_clock::now();
+                const auto recv_ms = std::chrono::duration_cast<std::chrono::milliseconds>(recv_now.time_since_epoch()).count();
+                buf[n] = '\0';
+                std::string pkt(buf, static_cast<size_t>(n));
+                if (pkt.rfind("P2P_PING:", 0) == 0 && !my_id.empty()) {
+                    const size_t c2 = pkt.find(':', 9);
+                    if (c2 != std::string::npos) {
+                        const std::string reply = "P2P_PONG:" + my_id + ":" + pkt.substr(c2 + 1);
+                        sendto(s, reply.data(), static_cast<int>(reply.size()), 0,
+                               reinterpret_cast<const sockaddr*>(&from), from_len);
+                    }
+                } else if (pkt.rfind("P2P_PONG:", 0) == 0) {
+                    const size_t c2 = pkt.find(':', 9);
+                    if (c2 != std::string::npos) {
+                        const std::string peer_id = pkt.substr(9, c2 - 9);
+                        try {
+                            const int64_t sent_ms = std::stoll(pkt.substr(c2 + 1));
+                            const int rtt = static_cast<int>(std::clamp<int64_t>(recv_ms - sent_ms, 1, 999));
+                            std::lock_guard<std::mutex> lk(m_ping_mtx);
+                            auto& ps = m_peer_pings[peer_id];
+                            ps.direct_ping_ms = (ps.direct_ping_ms == 0) ? rtt : ((ps.direct_ping_ms * 2 + rtt) / 3);
+                            ps.last_direct_pong = recv_now;
+                        } catch (...) {
+                        }
+                    }
+                } else if (pkt.rfind("STUN_PONG:", 0) == 0) {
+                    try {
+                        const int64_t sent_ms = std::stoll(pkt.substr(10));
+                        const int rtt = static_cast<int>(std::clamp<int64_t>(recv_ms - sent_ms, 1, 999));
+                        std::lock_guard<std::mutex> lk(m_ping_mtx);
+                        m_self_server_ping_ms = (m_self_server_ping_ms == 0)
+                            ? rtt
+                            : ((m_self_server_ping_ms * 2 + rtt) / 3);
+                    } catch (...) {
+                    }
+                }
+                from_len = sizeof(from);
             }
         }
     }
 
-    if (updated) {
-        refresh_player_pings(state);
-    }
-#else
-    (void)state;
+    closesocket(s);
 #endif
 }
 
 void LobbyClient::send_stun_probe(const ui::LobbyState& state) {
-#ifdef _WIN32
-    if (!m_wsa_init || m_my_id.empty()) return;
-    const std::string& host = m_server_host.empty() ? state.profile.server_host : m_server_host;
-    sockaddr_in server_addr{};
-    if (!resolve_udp_endpoint(host, m_server_udp_port, server_addr)) return;
-
-    ensure_probe_socket();
-    if (m_probe_sock == static_cast<uintptr_t>(INVALID_SOCKET)) return;
-    SOCKET s = static_cast<SOCKET>(m_probe_sock);
-
-    const std::string payload = "STUN_PROBE:" + m_my_id;
-    for (int p = 0; p < 3; ++p) {
-        sendto(s, payload.data(), static_cast<int>(payload.size()), 0,
-               reinterpret_cast<const sockaddr*>(&server_addr), sizeof(server_addr));
-        if (p < 2) Sleep(20);
-    }
-#else
     (void)state;
-#endif
 }
 
 void LobbyClient::punch_peer(

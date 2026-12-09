@@ -39,6 +39,7 @@ struct PlayerInfo {
     std::string p2p_ip;
     int p2p_port = 7000;
     std::string lan_ip;
+    int lan_port = 7000;
     bool is_self = false;
     std::string emulator = "MAME";
     std::string game = "umk3";

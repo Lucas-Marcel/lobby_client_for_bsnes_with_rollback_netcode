@@ -1,10 +1,14 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include "ui/LobbyState.hpp"
 
@@ -87,9 +91,9 @@ private:
     void send_login(const ui::LobbyState& state);
     void handle_line(const std::string& line, ui::LobbyState& state);
     void send_json_line(const std::string& json_str);
-    void ensure_probe_socket();
-    void close_probe_socket();
-    void poll_p2p_pings(ui::LobbyState& state);
+    void start_ping_worker();
+    void stop_ping_worker();
+    void ping_worker_loop();
     void refresh_player_pings(ui::LobbyState& state);
 
     struct PeerPingState {
@@ -97,8 +101,15 @@ private:
         std::chrono::steady_clock::time_point last_direct_pong{};
     };
 
+    struct PeerTarget {
+        std::string id;
+        std::string p2p_ip;
+        int p2p_port = 7000;
+        std::string lan_ip;
+        int lan_port = 7000;
+    };
+
     uintptr_t m_socket = ~static_cast<uintptr_t>(0);
-    uintptr_t m_probe_sock = ~static_cast<uintptr_t>(0);
     bool m_wsa_init = false;
     bool m_connected = false;
     bool m_connecting = false;
@@ -113,9 +124,11 @@ private:
     int m_server_udp_port = 7005;
     std::string m_recv_buf;
     std::chrono::steady_clock::time_point m_last_attempt{};
-    std::chrono::steady_clock::time_point m_last_stun{};
     std::chrono::steady_clock::time_point m_last_tcp_ping{};
-    std::chrono::steady_clock::time_point m_last_p2p_ping{};
+    std::atomic<bool> m_ping_running{false};
+    std::thread m_ping_thread;
+    std::mutex m_ping_mtx;
+    std::vector<PeerTarget> m_peer_targets;
     std::unordered_map<std::string, PeerPingState> m_peer_pings;
     LobbyClientCallbacks m_callbacks;
 };

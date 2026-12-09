@@ -62,6 +62,7 @@ class ClientSession:
         self.client_id = client_id
         self.ip = ip
         self.lan_ip = ip
+        self.lan_port = 7000
         self.stun_ip: Optional[str] = None
         self.stun_port: Optional[int] = None
 
@@ -121,20 +122,27 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
         # 1. STUN discovery
         if data.startswith(b"STUN_PROBE:"):
             try:
-                cid = data.decode("utf-8", errors="ignore").split(":", 1)[1].strip()
+                parts = data.decode("utf-8", errors="ignore").split(":")
+                cid = parts[1].strip() if len(parts) >= 2 else ""
+                lan_port = int(parts[2]) if len(parts) >= 3 and parts[2].strip().isdigit() else 0
+                ts_part = parts[3].strip() if len(parts) >= 4 else ""
                 sess = self.server.clients.get(cid)
                 if sess:
-                    changed = (sess.stun_ip != addr[0] or sess.stun_port != addr[1])
+                    changed = (sess.stun_ip != addr[0] or sess.stun_port != addr[1] or (lan_port > 0 and sess.lan_port != lan_port))
                     sess.stun_ip = addr[0]
                     sess.stun_port = addr[1]
+                    if lan_port > 0:
+                        sess.lan_port = lan_port
                     if changed:
-                        logger.info(f"STUN: {sess.name} ({cid}) -> {addr[0]}:{addr[1]}")
+                        logger.info(f"STUN: {sess.name} ({cid}) -> {addr[0]}:{addr[1]} (lan_port={sess.lan_port})")
+                        asyncio.create_task(self.server.broadcast_player_list(sess.room))
                     asyncio.create_task(sess.send({
                         "type": "STUN_ACK",
                         "stun_ip": addr[0],
                         "stun_port": addr[1],
                     }))
-                    self.transport.sendto(b"STUN_PONG", addr)
+                    pong = f"STUN_PONG:{ts_part}".encode("utf-8") if ts_part else b"STUN_PONG"
+                    self.transport.sendto(pong, addr)
             except Exception as e:
                 logger.error(f"STUN_PROBE error: {e}")
             return
@@ -287,8 +295,9 @@ class RollbackLobbyServer:
                     "avatar": s.avatar,
                     "ping": s.ping_ms,
                     "p2p_ip": s.stun_ip or s.ip,
-                    "p2p_port": s.stun_port if s.stun_port > 0 else 7000,
+                    "p2p_port": s.stun_port or 7000,
                     "lan_ip": s.lan_ip or s.ip,
+                    "lan_port": s.lan_port if s.lan_port > 0 else 7000,
                 })
         await self.broadcast_room(room, {"type": "PLAYERS", "players": players})
 
