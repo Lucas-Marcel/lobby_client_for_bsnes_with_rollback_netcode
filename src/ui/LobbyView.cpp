@@ -504,8 +504,8 @@ void render_lobby_dashboard(
                 }
             }
 
-            // Search icon + bar below the 4 icons
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            // Search icon + bar directly below the 4 icons
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
             const float fh = ImGui::GetFrameHeight();
             {
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
@@ -580,16 +580,19 @@ void render_lobby_dashboard(
                 xdl->AddLine(ImVec2(cx + xr, cy - xr), ImVec2(cx - xr, cy + xr), xcol, 2.0f);
             }
 
-            // Selected game name & count below the search bar
-            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            // Selected game name & count right below the search bar
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 3.0f);
             if (state.rom_search[0] != '\0') {
                 ImGui::TextColored(theme.accent, "ROMS (%zu/%zu)", rom_items.size(), all_rom_items.size());
             } else {
                 ImGui::TextColored(theme.accent, "ROMS (%zu)", all_rom_items.size());
             }
             ImGui::SameLine(0.0f, 6.0f);
+            const std::string sel_stem = all_rom_items.empty() || rom_items.empty()
+                ? sel_title
+                : std::filesystem::path(sel_title).stem().string();
             ImGui::PushTextWrapPos(icons_block_w - 8.0f);
-            ImGui::TextColored(theme.sub, "%s", sel_title.c_str());
+            ImGui::TextColored(theme.sub, "%s", sel_stem.c_str());
             ImGui::PopTextWrapPos();
         }
         ImGui::EndGroup();
