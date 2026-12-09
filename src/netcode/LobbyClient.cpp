@@ -418,6 +418,8 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         }
     } else if (type == "ROOM_DELAY") {
         state.match_room.delay_frames = msg.value("delay", state.match_room.delay_frames);
+    } else if (type == "ROOM_MODE") {
+        state.match_room.mode = msg.value("mode", state.match_room.mode);
     } else if (type == "ROOM_CLOSED") {
         const std::string reason = msg.value("reason", "Room closed.");
         state.match_room = ui::MatchRoomState{};
@@ -578,6 +580,11 @@ void LobbyClient::send_room_chat(const std::string& text) {
 void LobbyClient::send_room_delay(int delay_frames) {
     if (!m_connected) return;
     send_json_line(nlohmann::json({{"type", "ROOM_DELAY"}, {"delay", delay_frames}}).dump());
+}
+
+void LobbyClient::send_room_mode(const std::string& mode) {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "ROOM_MODE"}, {"mode", mode}}).dump());
 }
 
 void LobbyClient::send_room_start(int delay_frames) {

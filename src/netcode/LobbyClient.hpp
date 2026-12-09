@@ -61,6 +61,7 @@ public:
     void send_room_chat(const std::string& text);
     void send_room_start(int delay_frames = -1);
     void send_room_delay(int delay_frames);
+    void send_room_mode(const std::string& mode);
     void send_room_leave();
     void send_status(bool available);
     void send_avatar(int avatar_idx);

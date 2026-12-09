@@ -647,6 +647,11 @@ void Application::render() {
             m_lobby_client.send_room_delay(delay_frames);
         }
     };
+    lobby_cb.on_room_mode_changed = [this](const std::string& mode) {
+        if (m_lobby_client.is_connected()) {
+            m_lobby_client.send_room_mode(mode);
+        }
+    };
     lobby_cb.on_trigger_incoming_challenge = [this]() {
         m_lobby.incoming_challenge = ui::IncomingChallenge{
             "SubZero_BR", "MAME", "umk3", "FT3", "P2P", 2

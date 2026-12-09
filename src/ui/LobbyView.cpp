@@ -884,13 +884,13 @@ void render_lobby_dashboard(
     float matches_w = 360.0f;
     float chat_w = 400.0f;
     if (is_widescreen) {
-        players_w = 400.0f;
-        matches_w = std::clamp(std::floor(total_w * 0.28f), 320.0f, 380.0f);
+        players_w = 340.0f;
+        matches_w = std::clamp(std::floor(total_w * 0.31f), 360.0f, 440.0f);
         chat_w = std::max(260.0f, avail_cols_w - players_w - matches_w);
     } else {
         // 4:3 / smaller resolution: distribute proportionally so PLAYERS is never cut off
-        players_w = std::floor(avail_cols_w * 0.34f);
-        matches_w = std::floor(avail_cols_w * 0.28f);
+        players_w = std::floor(avail_cols_w * 0.29f);
+        matches_w = std::floor(avail_cols_w * 0.33f);
         chat_w = std::max(120.0f, avail_cols_w - players_w - matches_w);
     }
 
@@ -1141,18 +1141,54 @@ void render_lobby_dashboard(
                     const float text_h = ImGui::GetTextLineHeight();
                     const float y_off = std::max(0.0f, (sh - text_h) * 0.5f);
                     const float base_y = ImGui::GetCursorPosY();
-                    ImGui::SetCursorPosY(base_y + y_off);
-                    ImGui::TextColored(theme.sub, "%s: %s | %s:",
-                        tr(lang, "Mode", "Modo", "Modo"),
-                        mr.mode.c_str(),
-                        tr(lang, "Delay", "Atraso", "Retraso"));
-                    ImGui::SameLine(0.0f, 6.0f);
+                    if (mr.is_host) {
+                        ImGui::SetCursorPosY(base_y + y_off);
+                        ImGui::TextColored(theme.sub, "%s:", tr(lang, "Mode", "Modo", "Modo"));
+                        ImGui::SameLine(0.0f, std::round(4.0f * ui_scale));
+                        ImGui::SetCursorPosY(base_y);
+                        const bool is_relay = (mr.mode == "RELAY" || mr.mode == "Relay");
+                        const float p2p_w = ImGui::CalcTextSize("P2P").x + std::round(12.0f * ui_scale);
+                        const float rly_w = ImGui::CalcTextSize("Relay").x + std::round(12.0f * ui_scale);
+                        ImGui::PushID("##RoomModeSel");
+                        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+                        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+                        ImGui::PushStyleColor(ImGuiCol_Button, !is_relay ? theme.accent : theme.panel_bg);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, !is_relay ? theme.accent : theme.hover_bg);
+                        ImGui::PushStyleColor(ImGuiCol_Text, !is_relay ? ImVec4(0.06f, 0.08f, 0.10f, 1.0f) : theme.sub);
+                        if (ImGui::Button("P2P##rm", ImVec2(p2p_w, sh)) && is_relay) {
+                            state.match_room.mode = "P2P";
+                            if (callbacks.on_room_mode_changed) callbacks.on_room_mode_changed("P2P");
+                        }
+                        ImGui::PopStyleColor(3);
+                        ImGui::SameLine(0.0f, std::round(3.0f * ui_scale));
+                        ImGui::PushStyleColor(ImGuiCol_Button, is_relay ? theme.accent : theme.panel_bg);
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, is_relay ? theme.accent : theme.hover_bg);
+                        ImGui::PushStyleColor(ImGuiCol_Text, is_relay ? ImVec4(0.06f, 0.08f, 0.10f, 1.0f) : theme.sub);
+                        if (ImGui::Button("Relay##rm", ImVec2(rly_w, sh)) && !is_relay) {
+                            state.match_room.mode = "RELAY";
+                            if (callbacks.on_room_mode_changed) callbacks.on_room_mode_changed("RELAY");
+                        }
+                        ImGui::PopStyleColor(3);
+                        ImGui::PopStyleVar(2);
+                        ImGui::PopID();
+
+                        ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
+                        ImGui::SetCursorPosY(base_y + y_off);
+                        ImGui::TextColored(theme.sub, "| %s:", tr(lang, "Delay", "Atraso", "Retraso"));
+                    } else {
+                        ImGui::SetCursorPosY(base_y + y_off);
+                        ImGui::TextColored(theme.sub, "%s: %s | %s:",
+                            tr(lang, "Mode", "Modo", "Modo"),
+                            mr.mode.c_str(),
+                            tr(lang, "Delay", "Atraso", "Retraso"));
+                    }
+                    ImGui::SameLine(0.0f, std::round(5.0f * ui_scale));
                     const float rem_w = ImGui::GetContentRegionAvail().x;
                     if (mr.is_host) {
                         ImGui::SetCursorPosY(base_y);
                         ImDrawList* rdl = ImGui::GetWindowDrawList();
                         const ImVec2 sp0 = ImGui::GetCursorScreenPos();
-                        const float sw = std::clamp(rem_w - 2.0f, 72.0f, 104.0f);
+                        const float sw = std::clamp(rem_w - 2.0f, std::round(64.0f * ui_scale), std::round(92.0f * ui_scale));
                         const float btn_w = std::floor(sw * 0.28f);
                         rdl->AddRectFilled(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.panel_bg), 8.0f);
                         rdl->AddRect(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.border), 8.0f);
