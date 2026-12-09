@@ -727,7 +727,10 @@ void render_lobby_dashboard(
                     dl->PopClipRect();
 
                     if (hov) {
-                        ImGui::SetTooltip("%s\nDouble-click: Play Offline | Right-click: Options", item.title.c_str());
+                        ImGui::SetTooltip(tr(lang,
+                            "%s\nDouble-click: Play Offline | Right-click: Options",
+                            "%s\nClique duplo: Jogar Offline | Botão direito: Opções",
+                            "%s\nDoble clic: Jugar Offline | Clic derecho: Opciones"), item.title.c_str());
                     }
                     ImGui::PopID();
                 }
@@ -862,7 +865,7 @@ void render_lobby_dashboard(
     {
         ImGui::TextColored(theme.accent, "%s", tr(lang, "LIVE LOBBY CHAT", "CHAT DO LOBBY", "CHAT DEL LOBBY"));
         ImGui::SameLine();
-        ImGui::TextColored(theme.muted, "— %s", state.status_banner.c_str());
+        ImGui::TextColored(theme.muted, "- %s", state.status_banner.c_str());
         const float after_status_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
         {
             char ver_buf[48];
@@ -985,10 +988,10 @@ void render_lobby_dashboard(
 
                         // Line 2: Emulator & game
                         const std::string stem = std::filesystem::path(host.game).stem().string();
-                        ImGui::TextColored(theme.sub, "bsnes • %s", stem.empty() ? host.game.c_str() : stem.c_str());
+                        ImGui::TextColored(theme.sub, "bsnes | %s", stem.empty() ? host.game.c_str() : stem.c_str());
 
                         // Line 3: Delay & hoster ping
-                        ImGui::TextColored(theme.muted, "%s: %df  •  Ping: %dms",
+                        ImGui::TextColored(theme.muted, "%s: %df  |  Ping: %dms",
                             tr(lang, "Delay", "Atraso", "Retraso"), host.delay_frames, host_ping);
 
                         // Right side: Green Join button (or Waiting) vertically centered in the card
@@ -1012,8 +1015,19 @@ void render_lobby_dashboard(
                             }
                             const bool self_busy = state.match_room.active || state.is_hosting || self_playing;
                             const bool join_rom_ok = !self_busy && bsnes_cfg && registry.is_rom_compatible(*bsnes_cfg, host.game, &join_err);
-                            if (self_busy) join_err = "Finish your current match or leave your room first.";
-                            else if (!bsnes_cfg) join_err = "bsnes emulator is not configured.";
+                            if (self_busy) {
+                                join_err = tr(lang,
+                                    "Finish your current match or leave your room first.",
+                                    "Termine sua partida atual ou saia da sala primeiro.",
+                                    "Termina tu partida actual o sal de la sala primero.");
+                            } else if (!bsnes_cfg) {
+                                join_err = tr(lang,
+                                    "bsnes emulator is not configured.",
+                                    "Emulador bsnes não configurado.",
+                                    "El emulador bsnes no está configurado.");
+                            } else if (!join_rom_ok) {
+                                join_err = translate_rom_reason(lang, join_err);
+                            }
 
                             ImGui::SetCursorPos(ImVec2(right_x, (card_h - join_h) * 0.5f));
                             if (!join_rom_ok) ImGui::BeginDisabled();
@@ -1060,34 +1074,37 @@ void render_lobby_dashboard(
                 ImGui::SameLine();
                 ImGui::TextColored(
                     mr.guest_name.empty() ? theme.sub : theme.green,
-                    "— %s",
+                    "- %s",
                     mr.guest_name.empty()
                         ? tr(lang, "Waiting...", "Aguardando...", "Esperando...")
                         : tr(lang, "Ready", "Pronto", "Listo")
                 );
                 ImGui::Separator();
 
-                ImGui::TextColored(theme.text, "%s", stem.c_str());
-                ImGui::TextColored(theme.sub, "P1: %s  vs  P2: %s",
+                ImGui::TextWrapped("%s", stem.c_str());
+                ImGui::PushStyleColor(ImGuiCol_Text, theme.sub);
+                ImGui::TextWrapped("P1: %s  vs  P2: %s",
                     mr.host_name.c_str(),
                     mr.guest_name.empty() ? tr(lang, "Waiting...", "Aguardando...", "Esperando...") : mr.guest_name.c_str());
+                ImGui::PopStyleColor();
                 {
                     const float sh = 26.0f;
                     const float text_h = ImGui::GetTextLineHeight();
                     const float y_off = std::max(0.0f, (sh - text_h) * 0.5f);
                     const float base_y = ImGui::GetCursorPosY();
                     ImGui::SetCursorPosY(base_y + y_off);
-                    ImGui::TextColored(theme.sub, "%s: %s  •  %s:",
+                    ImGui::TextColored(theme.sub, "%s: %s | %s:",
                         tr(lang, "Mode", "Modo", "Modo"),
                         mr.mode.c_str(),
                         tr(lang, "Delay", "Atraso", "Retraso"));
-                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::SameLine(0.0f, 6.0f);
+                    const float rem_w = ImGui::GetContentRegionAvail().x;
                     if (mr.is_host) {
                         ImGui::SetCursorPosY(base_y);
                         ImDrawList* rdl = ImGui::GetWindowDrawList();
                         const ImVec2 sp0 = ImGui::GetCursorScreenPos();
-                        const float sw = 104.0f;
-                        const float btn_w = 30.0f;
+                        const float sw = std::clamp(rem_w - 2.0f, 72.0f, 104.0f);
+                        const float btn_w = std::floor(sw * 0.28f);
                         rdl->AddRectFilled(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.panel_bg), 8.0f);
                         rdl->AddRect(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.border), 8.0f);
 
@@ -1321,7 +1338,7 @@ void render_lobby_dashboard(
                 }
 
                 char sub_buf[128];
-                std::snprintf(sub_buf, sizeof(sub_buf), "%s • %s",
+                std::snprintf(sub_buf, sizeof(sub_buf), "%s | %s",
                     match.emulator.c_str(), match.game.c_str());
                 pdl->AddText(ImVec2(mp0.x + 10.0f, mp0.y + 21.0f), to_imu32(theme.sub), sub_buf);
                 ImGui::PopID();

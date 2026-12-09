@@ -54,7 +54,7 @@ public:
 
     void send_chat(const std::string& text);
     void send_challenge(const ui::ChallengeDraft& draft);
-    void send_challenge_response(const ui::IncomingChallenge& inc, bool accept);
+    void send_challenge_response(const ui::IncomingChallenge& inc, bool accept, const std::string& reason = "");
     void send_host_open(const std::string& game, int delay, const std::string& mode = "P2P");
     void send_host_cancel();
     void send_host_join(const std::string& host_id);

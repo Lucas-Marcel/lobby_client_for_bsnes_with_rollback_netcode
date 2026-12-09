@@ -28,6 +28,7 @@
 #include <nlohmann/json.hpp>
 
 #include "core/AppVersion.hpp"
+#include "ui/I18n.hpp"
 #include "ui/LobbyView.hpp"
 #include "ui/Modals.hpp"
 #include "ui/Theme.hpp"
@@ -278,12 +279,34 @@ bool Application::init(const std::string& title, int width, int height) {
     }
 
     netcode::LobbyClientCallbacks net_cb;
-    net_cb.on_incoming_challenge = [this](const ui::IncomingChallenge& /*inc*/) {
+    net_cb.on_incoming_challenge = [this](const ui::IncomingChallenge& inc) {
+        const int lang = m_lobby.profile.language_idx;
         if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
             m_update_prompted = true;
             m_lobby.active_modal = ui::ModalType::AutoUpdater;
+            if (m_lobby_client.is_connected()) {
+                m_lobby_client.send_challenge_response(inc, false, "Needs to update client.");
+            }
+            push_system_chat(
+                std::string(ui::tr(lang,
+                    "Update required before accepting challenge from ",
+                    "Atualização necessária antes de aceitar desafio de ",
+                    "Actualización requerida antes de aceptar el desafío de ")) + inc.challenger_name + "."
+            );
             play_challenge_sound();
             return;
+        }
+        if (const auto* cfg = m_emulators.find_by_id(inc.emulator)) {
+            std::string rom_err;
+            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err)) {
+                push_system_chat(
+                    std::string(ui::tr(lang,
+                        "Incoming challenge from ",
+                        "Desafio recebido de ",
+                        "Desafío recibido de ")) + inc.challenger_name +
+                    " (" + inc.game + "): " + ui::translate_rom_reason(lang, rom_err)
+                );
+            }
         }
         m_lobby.active_modal = ui::ModalType::IncomingChallenge;
         play_challenge_sound();
@@ -491,6 +514,12 @@ void Application::update(double /*dt_seconds*/) {
 }
 
 void Application::render() {
+    if (m_window) {
+        int win_w = 1280, win_h = 720;
+        SDL_GetWindowSize(m_window, &win_w, &win_h);
+        const float scale = std::clamp(static_cast<float>(win_w) / 1380.0f, 0.78f, 1.0f);
+        ImGui::GetIO().FontGlobalScale = scale;
+    }
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
@@ -499,6 +528,11 @@ void Application::render() {
 
     auto ensure_up_to_date = [&]() -> bool {
         if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
+            const int lang = m_lobby.profile.language_idx;
+            push_system_chat(ui::tr(lang,
+                "Update required before playing online. Please update the client.",
+                "Atualização necessária antes de jogar online. Atualize o cliente.",
+                "Actualización requerida antes de jugar en línea. Actualiza el cliente."));
             m_update_prompted = true;
             m_lobby.active_modal = ui::ModalType::AutoUpdater;
             return false;
@@ -657,17 +691,33 @@ void Application::render() {
         );
     };
     modal_cb.on_accept_challenge = [this, ensure_up_to_date](const ui::IncomingChallenge& inc) {
-        if (!ensure_up_to_date()) return;
+        if (!ensure_up_to_date()) {
+            if (m_lobby_client.is_connected()) {
+                m_lobby_client.send_challenge_response(inc, false, "Needs to update client.");
+            }
+            return;
+        }
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_challenge_response(inc, true);
         }
-        push_system_chat("Accepted challenge from " + inc.challenger_name + " (" + inc.emulator + " • " + inc.game + ").");
+        push_system_chat("Accepted challenge from " + inc.challenger_name + " (" + inc.emulator + " - " + inc.game + ").");
     };
     modal_cb.on_decline_challenge = [this]() {
-        if (m_lobby_client.is_connected()) {
-            m_lobby_client.send_challenge_response(m_lobby.incoming_challenge, false);
+        std::string reason;
+        const auto& inc = m_lobby.incoming_challenge;
+        if (const auto* cfg = m_emulators.find_by_id(inc.emulator)) {
+            std::string rom_err;
+            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err)) {
+                reason = "Missing ROM (" + inc.game + ").";
+            }
         }
-        push_system_chat("Declined incoming challenge.");
+        if (m_lobby_client.is_connected()) {
+            m_lobby_client.send_challenge_response(inc, false, reason);
+        }
+        const int lang = m_lobby.profile.language_idx;
+        push_system_chat(reason.empty()
+            ? std::string(ui::tr(lang, "Declined incoming challenge.", "Desafio recusado.", "Desafío rechazado."))
+            : (std::string(ui::tr(lang, "Declined challenge: ", "Desafio recusado: ", "Desafío rechazado: ")) + reason));
     };
     modal_cb.on_play_replay = [this](const ui::ReplayEntry& rep) {
         push_system_chat("Replay playback requested: " + rep.id + " (" + rep.game + ").");

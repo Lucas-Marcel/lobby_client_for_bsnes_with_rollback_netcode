@@ -575,7 +575,8 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
 
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 36.0f - (chal_rom_ok ? 34.0f : 58.0f));
         if (!chal_rom_ok && !chal_rom_err.empty()) {
-            ImGui::TextColored(theme.red, "%s", chal_rom_err.c_str());
+            const std::string t_err = translate_rom_reason(state.profile.language_idx, chal_rom_err);
+            ImGui::TextColored(theme.red, "%s", t_err.c_str());
         }
         ImGui::Separator();
         ImGui::Spacing();
@@ -680,7 +681,11 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
 
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 36.0f - (inc_rom_ok ? 34.0f : 58.0f));
         if (!inc_rom_ok && !inc_rom_err.empty()) {
-            ImGui::TextColored(theme.red, "Cannot accept: %s", inc_rom_err.c_str());
+            const std::string t_err = translate_rom_reason(state.profile.language_idx, inc_rom_err);
+            ImGui::TextColored(theme.red, tr(state.profile.language_idx,
+                "Cannot accept: %s",
+                "Não é possível aceitar: %s",
+                "No se puede aceptar: %s"), t_err.c_str());
         }
         ImGui::Separator();
         ImGui::Spacing();

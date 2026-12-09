@@ -502,7 +502,7 @@ void LobbyClient::send_challenge(const ui::ChallengeDraft& draft) {
     send_json_line(msg.dump());
 }
 
-void LobbyClient::send_challenge_response(const ui::IncomingChallenge& inc, bool accept) {
+void LobbyClient::send_challenge_response(const ui::IncomingChallenge& inc, bool accept, const std::string& reason) {
     if (!m_connected) return;
     nlohmann::json msg = {
         {"type", "CHALLENGE_RESP"},
@@ -514,6 +514,9 @@ void LobbyClient::send_challenge_response(const ui::IncomingChallenge& inc, bool
         {"delay", inc.delay_frames},
         {"mode", inc.mode}
     };
+    if (!reason.empty()) {
+        msg["reason"] = reason;
+    }
     send_json_line(msg.dump());
 }
 

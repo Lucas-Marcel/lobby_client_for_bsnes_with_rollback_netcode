@@ -665,10 +665,11 @@ class RollbackLobbyServer:
                     str(msg.get("mode", "P2P")),
                 )
             else:
+                reason = str(msg.get("reason", "")).strip() or "Challenge declined."
                 await challenger.send({
                     "type": "CHALLENGE_REJECTED",
                     "from_name": session.name,
-                    "reason": "Challenge declined.",
+                    "reason": reason,
                 })
 
         elif mtype == "HOST_OPEN":
