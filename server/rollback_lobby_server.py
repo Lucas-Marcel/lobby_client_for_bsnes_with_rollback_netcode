@@ -1049,7 +1049,7 @@ class RollbackLobbyServer:
         self.clients[cid] = session
 
         try:
-            first_chunk = await reader.readline()
+            first_chunk = await asyncio.wait_for(reader.readline(), timeout=15.0)
             if not first_chunk:
                 return
             first_text = first_chunk.decode("utf-8", errors="ignore").strip()
@@ -1084,7 +1084,7 @@ class RollbackLobbyServer:
                     pass
 
             while True:
-                line = await reader.readline()
+                line = await asyncio.wait_for(reader.readline(), timeout=45.0)
                 if not line:
                     break
                 text = line.decode("utf-8", errors="ignore").strip()
