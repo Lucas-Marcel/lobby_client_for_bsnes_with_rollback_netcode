@@ -1727,7 +1727,7 @@ auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollin
         g_spectateStreamer.latestFrame = (int64_t)frame;
     }
 
-    const int64_t confirmCutoff = g_spectateStreamer.latestFrame - 4;
+    const int64_t confirmCutoff = g_spectateStreamer.latestFrame - 10;
     if(g_spectateStreamer.nextFlushFrame < confirmCutoff - 64) {
         g_spectateStreamer.nextFlushFrame = confirmCutoff - 64;
         if(g_spectateStreamer.nextFlushFrame < 0) g_spectateStreamer.nextFlushFrame = 0;
@@ -1740,7 +1740,7 @@ auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollin
         g_spectateStreamer.nextFlushFrame++;
     }
 
-    if(g_spectateStreamer.pendingStateFrame >= 0 && g_spectateStreamer.latestFrame >= g_spectateStreamer.pendingStateFrame + 4) {
+    if(g_spectateStreamer.pendingStateFrame >= 0 && g_spectateStreamer.latestFrame >= g_spectateStreamer.pendingStateFrame + 10) {
         g_spectateStreamer.readyStateFrame = g_spectateStreamer.pendingStateFrame;
         g_spectateStreamer.readyStateRaw.swap(g_spectateStreamer.pendingStateRaw);
         g_spectateStreamer.hasReadyState = true;
