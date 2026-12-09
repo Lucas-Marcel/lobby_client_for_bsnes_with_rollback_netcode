@@ -307,7 +307,7 @@ void save_bsnes_av_settings(const core::EmulatorRegistry& registry, const BsnesA
     write_bml_lines(path, lines);
 }
 
-void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, const ThemePalette& theme) {
+void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, const ThemePalette& theme, netcode::AutoUpdater* updater) {
     static bool loaded = false;
     static BsnesAvSettings av;
 
@@ -405,6 +405,10 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
         ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 165.0f);
         if (ImGui::Button(tr(lang, "Check Updates##SetUpd", "Buscar Atualizações##SetUpd", "Buscar Actualizaciones##SetUpd"), ImVec2(165.0f, 34.0f))) {
             loaded = false;
+            if (updater && updater->state() != netcode::UpdateState::Checking &&
+                updater->state() != netcode::UpdateState::Downloading) {
+                updater->start_check(state.profile.server_host);
+            }
             state.active_modal = ModalType::AutoUpdater;
             ImGui::CloseCurrentPopup();
         }
@@ -1636,7 +1640,7 @@ void render_active_modal(
             return;
         case ModalType::Settings:
             ImGui::OpenPopup("Settings##Modal1");
-            render_settings_modal(state, registry, theme);
+            render_settings_modal(state, registry, theme, updater);
             break;
         case ModalType::ChallengePlayer:
             ImGui::OpenPopup("Challenge Player##Modal2");
