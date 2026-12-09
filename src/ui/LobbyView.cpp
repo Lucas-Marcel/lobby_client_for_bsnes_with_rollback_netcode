@@ -853,9 +853,9 @@ void render_lobby_dashboard(
     // MAIN CONTENT: CHAT | PLAYING MATCHES | PLAYERS
     // =========================================================================
     const float body_h = ImGui::GetContentRegionAvail().y;
-    const float players_w = 400.0f;
-    const float matches_w = std::clamp(std::floor(total_w * 0.28f), 320.0f, 380.0f);
-    const float chat_w = std::max(260.0f, total_w - players_w - matches_w - gap * 2.0f);
+    const float players_w = std::clamp(std::floor(total_w * 0.30f), 290.0f, 400.0f);
+    const float matches_w = std::clamp(std::floor(total_w * 0.25f), 240.0f, 380.0f);
+    const float chat_w = std::max(300.0f, total_w - players_w - matches_w - gap * 2.0f);
 
     // 1. LIVE LOBBY CHAT
     ImGui::BeginChild("##CenterChat", ImVec2(chat_w, body_h), true);
@@ -863,20 +863,21 @@ void render_lobby_dashboard(
         ImGui::TextColored(theme.accent, "%s", tr(lang, "LIVE LOBBY CHAT", "CHAT DO LOBBY", "CHAT DEL LOBBY"));
         ImGui::SameLine();
         ImGui::TextColored(theme.muted, "— %s", state.status_banner.c_str());
+        const float after_status_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
         {
             char ver_buf[48];
             std::snprintf(ver_buf, sizeof(ver_buf), "v%s (rev %d)", ROLLBACK_CLIENT_APP_VERSION, ROLLBACK_CLIENT_BUILD_REV);
             const float vw = ImGui::CalcTextSize(ver_buf).x;
             const float rx = ImGui::GetWindowWidth() - vw - 12.0f;
-            if (rx > ImGui::GetCursorPosX() + 12.0f) {
+            if (rx > after_status_x + 12.0f) {
                 ImGui::SameLine(rx);
                 ImGui::TextColored(theme.muted, "%s", ver_buf);
             }
         }
         ImGui::Separator();
 
-        const float input_row_h = 38.0f;
-        const float log_h = std::max(60.0f, ImGui::GetContentRegionAvail().y - input_row_h - 6.0f);
+        const float input_row_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
+        const float log_h = std::max(60.0f, ImGui::GetContentRegionAvail().y - input_row_h);
         ImGui::BeginChild("##ChatLog", ImVec2(0.0f, log_h), false);
         for (const auto& msg : state.chat_messages) {
             ImGui::TextColored(theme.muted, "[%s]", msg.timestamp.c_str());
