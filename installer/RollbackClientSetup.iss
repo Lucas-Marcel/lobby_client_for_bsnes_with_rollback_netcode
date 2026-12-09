@@ -69,3 +69,12 @@ Name: "{autodesktop}\{#CustomAppName}"; Filename: "{app}\{#CustomExeName}"; Work
 [Run]
 Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#CustomAppName}}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: WizardSilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DelTree(ExpandConstant('{app}'), True, True, True);
+  end;
+end;
