@@ -10,6 +10,9 @@
 #ifndef CustomExeName
   #define CustomExeName "rollback_client.exe"
 #endif
+#ifndef CustomOutputBaseFilename
+  #define CustomOutputBaseFilename "RollbackClientSetup-v" + AppVersion
+#endif
 
 [Setup]
 AppId={{9A3E5F12-7D4C-4B8E-9E21-5A8D3C6B1F04}
@@ -22,7 +25,7 @@ DefaultGroupName={#CustomAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=output
-OutputBaseFilename=RollbackClientSetup-v{#AppVersion}
+OutputBaseFilename={#CustomOutputBaseFilename}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

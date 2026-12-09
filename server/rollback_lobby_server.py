@@ -991,7 +991,10 @@ class RollbackLobbyServer:
             ver_file = os.path.join(updates_dir, "version.txt")
             sha_file = os.path.join(updates_dir, "exe_sha256.txt")
             url_file = os.path.join(updates_dir, "url.txt")
-            setups = sorted(glob.glob(os.path.join(updates_dir, "RollbackClientSetup-*.exe")))
+            setups = sorted(
+                [p for p in glob.glob(os.path.join(updates_dir, "*.exe")) if os.path.basename(p) != "rollback_client.exe"],
+                key=os.path.getmtime,
+            )
             pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
             if os.path.isfile(ver_file) and (os.path.isfile(pkg) or os.path.isfile(url_file)):
                 with open(ver_file, "r", encoding="utf-8") as vf:
@@ -1029,7 +1032,10 @@ class RollbackLobbyServer:
             return
 
         if path == "/api/update/download":
-            setups = sorted(glob.glob(os.path.join(updates_dir, "RollbackClientSetup-*.exe")))
+            setups = sorted(
+                [p for p in glob.glob(os.path.join(updates_dir, "*.exe")) if os.path.basename(p) != "rollback_client.exe"],
+                key=os.path.getmtime,
+            )
             pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
             if os.path.isfile(pkg):
                 with open(pkg, "rb") as f:
