@@ -42,7 +42,7 @@ bool icon_button(
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const ImVec2 icon_sz(48.0f, 48.0f);
-    const ImVec2 hit_sz(84.0f, 68.0f);
+    const ImVec2 hit_sz(84.0f, 64.0f);
     const bool clicked = ImGui::InvisibleButton(id, hit_sz);
     const bool hovered = ImGui::IsItemHovered();
 
@@ -70,7 +70,7 @@ bool icon_button(
         const ImVec2 ts = ImGui::CalcTextSize(label);
         const ImU32 txt_col = (active || hovered) ? to_imu32(theme.text) : to_imu32(theme.sub);
         dl->AddText(
-            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + 62.0f),
+            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + 47.0f),
             txt_col,
             label
         );
