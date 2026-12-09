@@ -20,6 +20,7 @@
 
 #include "ui/avatar_bitmaps.h"
 #include "ui/flag_bitmaps.h"
+#include "ui/logo_bitmaps.h"
 #include "ui/sidebar_bitmaps.h"
 
 namespace client::ui {
@@ -390,6 +391,13 @@ bool TextureAtlas::init(SDL_Renderer* renderer) {
         status_unavailable = create_argb_texture(renderer, un_small.data(), 20, 20);
     }
 
+    logo_bsnes = create_argb_texture(renderer, s_logo_bsnes_data, s_logo_bsnes_w, s_logo_bsnes_h);
+    logo_bsnes_w = s_logo_bsnes_w;
+    logo_bsnes_h = s_logo_bsnes_h;
+    logo_banner = create_argb_texture(renderer, s_logo_banner_data, s_logo_banner_w, s_logo_banner_h);
+    logo_banner_w = s_logo_banner_w;
+    logo_banner_h = s_logo_banner_h;
+
     constexpr std::array<const char*, 15> kCountries = {
         "AR", "BR", "CA", "CL", "DE", "ES", "FR", "GB", "IT", "JP", "KR", "MX", "PE", "US", "UY"
     };
@@ -424,6 +432,8 @@ void TextureAtlas::shutdown() {
     destroy(icon_arrow_right);
     destroy(status_available);
     destroy(status_unavailable);
+    destroy(logo_bsnes);
+    destroy(logo_banner);
 
     for (auto& [code, tex] : m_flags) {
         destroy(tex);

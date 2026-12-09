@@ -42,6 +42,13 @@ public:
     SDL_Texture* status_available = nullptr;
     SDL_Texture* status_unavailable = nullptr;
 
+    SDL_Texture* logo_bsnes = nullptr;
+    int logo_bsnes_w = 0;
+    int logo_bsnes_h = 0;
+    SDL_Texture* logo_banner = nullptr;
+    int logo_banner_w = 0;
+    int logo_banner_h = 0;
+
     SDL_Texture* flag(const std::string& country_code) const;
 
     /// Lazily loads (and caches) a ROM thumbnail PNG from assets/thumbnails/bsnes/<rom_stem>.png.

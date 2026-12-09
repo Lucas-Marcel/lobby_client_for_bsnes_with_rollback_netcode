@@ -316,7 +316,7 @@ void render_lobby_dashboard(
     constexpr int kTargetCards = 6;
     const float icons_row_w = 4.0f * 84.0f + 3.0f * 8.0f;
     const float icons_block_w = icons_row_w + 16.0f;
-    const float host_col_w = 156.0f;
+    const float host_col_w = 248.0f;
     const float arrow_w = 28.0f;
     const float avail_strip = std::max(300.0f, total_w - 28.0f - icons_block_w - host_col_w - arrow_w * 2.0f - 20.0f);
     const float card_w = std::floor((avail_strip - (kTargetCards - 1) * 6.0f) / static_cast<float>(kTargetCards));
@@ -387,10 +387,17 @@ void render_lobby_dashboard(
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
     );
     {
-        // Left block: 4 icons on top, Search icon + bar directly below them
+        // Left block: bsnes logo on top, 4 icons below, Search bar at bottom
         ImGui::SetCursorPos(ImVec2(12.0f, 10.0f));
         ImGui::BeginGroup();
         {
+            if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
+                ImGui::Image(
+                    reinterpret_cast<ImTextureID>(atlas.logo_bsnes),
+                    ImVec2(static_cast<float>(atlas.logo_bsnes_w), static_cast<float>(atlas.logo_bsnes_h))
+                );
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            }
             if (icon_button("##btn_controller", atlas.icon_controller, "Controls", "Controller / Input Config", theme, state.active_modal == ModalType::ControllerConfig)) {
                 state.active_modal = ModalType::ControllerConfig;
             }
@@ -670,11 +677,21 @@ void render_lobby_dashboard(
                     state.carousel_offset = (state.carousel_offset + step) % static_cast<int>(rom_items.size());
                 }
 
-                // Dedicated Host Match button on the right of the roulette (pixel-centered text)
+                // Dedicated banner + Host Match button on the right of the roulette
                 ImGui::SameLine(0.0f, 10.0f);
-                ImGui::SetCursorPosY(12.0f + std::max(0.0f, (row_h - 46.0f) * 0.5f));
+                const float host_x = ImGui::GetCursorPosX();
+                if (atlas.logo_banner && atlas.logo_banner_w > 0 && atlas.logo_banner_h > 0) {
+                    ImGui::SetCursorPos(ImVec2(host_x, 14.0f));
+                    ImGui::Image(
+                        reinterpret_cast<ImTextureID>(atlas.logo_banner),
+                        ImVec2(static_cast<float>(atlas.logo_banner_w), static_cast<float>(atlas.logo_banner_h))
+                    );
+                    ImGui::SetCursorPos(ImVec2(host_x, 14.0f + static_cast<float>(atlas.logo_banner_h) + 16.0f));
+                } else {
+                    ImGui::SetCursorPosY(12.0f + std::max(0.0f, (row_h - 46.0f) * 0.5f));
+                }
                 {
-                    const ImVec2 hsz(host_col_w - 12.0f, 46.0f);
+                    const ImVec2 hsz(156.0f, 46.0f);
                     const ImVec2 hp0 = ImGui::GetCursorScreenPos();
                     const bool disabled = (!state.is_hosting && rom_items.empty());
                     if (disabled) ImGui::BeginDisabled();
