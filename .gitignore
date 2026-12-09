@@ -23,3 +23,7 @@ assets/thumbnails/bsnes/*
 *.sfc
 *.smc
 *.srm
+branding.cmake
+src/ui/logo_bitmaps_local.h
+assets/icons/bbattle.ico
+installer/branding.iss

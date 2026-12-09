@@ -20,7 +20,15 @@
 
 #include "ui/avatar_bitmaps.h"
 #include "ui/flag_bitmaps.h"
+#if defined(__has_include)
+#if __has_include("ui/logo_bitmaps_local.h")
+#include "ui/logo_bitmaps_local.h"
+#else
 #include "ui/logo_bitmaps.h"
+#endif
+#else
+#include "ui/logo_bitmaps.h"
+#endif
 #include "ui/sidebar_bitmaps.h"
 
 namespace client::ui {
@@ -391,12 +399,16 @@ bool TextureAtlas::init(SDL_Renderer* renderer) {
         status_unavailable = create_argb_texture(renderer, un_small.data(), 20, 20);
     }
 
-    logo_bsnes = create_argb_texture(renderer, s_logo_bsnes_data, s_logo_bsnes_w, s_logo_bsnes_h);
-    logo_bsnes_w = s_logo_bsnes_w;
-    logo_bsnes_h = s_logo_bsnes_h;
-    logo_banner = create_argb_texture(renderer, s_logo_banner_data, s_logo_banner_w, s_logo_banner_h);
-    logo_banner_w = s_logo_banner_w;
-    logo_banner_h = s_logo_banner_h;
+    if (s_logo_bsnes_w > 0 && s_logo_bsnes_h > 0) {
+        logo_bsnes = create_argb_texture(renderer, s_logo_bsnes_data, s_logo_bsnes_w, s_logo_bsnes_h);
+        logo_bsnes_w = s_logo_bsnes_w;
+        logo_bsnes_h = s_logo_bsnes_h;
+    }
+    if (s_logo_banner_w > 0 && s_logo_banner_h > 0) {
+        logo_banner = create_argb_texture(renderer, s_logo_banner_data, s_logo_banner_w, s_logo_banner_h);
+        logo_banner_w = s_logo_banner_w;
+        logo_banner_h = s_logo_banner_h;
+    }
 
     constexpr std::array<const char*, 15> kCountries = {
         "AR", "BR", "CA", "CL", "DE", "ES", "FR", "GB", "IT", "JP", "KR", "MX", "PE", "US", "UY"

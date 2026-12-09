@@ -44,7 +44,13 @@ add_executable(rollback_client WIN32
     src/ui/Modals.cpp
 )
 
-set_target_properties(rollback_client PROPERTIES OUTPUT_NAME "Super Bbattle")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/branding.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/branding.cmake")
+endif()
+if(NOT DEFINED ROLLBACK_CLIENT_EXE_NAME)
+    set(ROLLBACK_CLIENT_EXE_NAME "rollback_client")
+endif()
+set_target_properties(rollback_client PROPERTIES OUTPUT_NAME "${ROLLBACK_CLIENT_EXE_NAME}")
 
 target_include_directories(rollback_client
     PRIVATE
@@ -61,7 +67,9 @@ target_link_libraries(rollback_client
 )
 
 if(WIN32)
-    target_sources(rollback_client PRIVATE src/app/app_icon.rc)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/bbattle.ico")
+        target_sources(rollback_client PRIVATE src/app/app_icon.rc)
+    endif()
     target_link_libraries(rollback_client PRIVATE ws2_32 winhttp)
 endif()
 

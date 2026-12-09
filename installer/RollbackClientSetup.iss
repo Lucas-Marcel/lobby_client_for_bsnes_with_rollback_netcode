@@ -1,15 +1,24 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
+#ifexist "branding.iss"
+  #include "branding.iss"
+#endif
+#ifndef CustomAppName
+  #define CustomAppName "Rollback Client"
+#endif
+#ifndef CustomExeName
+  #define CustomExeName "rollback_client.exe"
+#endif
 
 [Setup]
 AppId={{9A3E5F12-7D4C-4B8E-9E21-5A8D3C6B1F04}
-AppName=Super Bbattle
+AppName={#CustomAppName}
 AppVersion={#AppVersion}
 AppPublisher=Rollback Netcode Lobby
 DefaultDirName=C:\RollbackClient
 DisableDirPage=no
-DefaultGroupName=Super Bbattle
+DefaultGroupName={#CustomAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=output
@@ -18,10 +27,12 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-CloseApplicationsFilter=Super Bbattle.exe,rollback_client.exe,bsnes.exe
+CloseApplicationsFilter={#CustomExeName},rollback_client.exe,bsnes.exe
 RestartApplications=no
-UninstallDisplayIcon={app}\Super Bbattle.exe
-SetupIconFile=..\assets\icons\bbattle.ico
+UninstallDisplayIcon={app}\{#CustomExeName}
+#ifdef CustomIconFile
+SetupIconFile={#CustomIconFile}
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -34,7 +45,7 @@ Name: "{app}\roms\bsnes"
 Name: "{app}\assets\thumbnails\bsnes"
 
 [Files]
-Source: "..\build\Super Bbattle.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\{#CustomExeName}"; DestDir: "{app}"; Flags: ignoreversion
 #ifexist "..\build\server_host.txt"
 Source: "..\build\server_host.txt"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -52,9 +63,9 @@ Source: "..\assets\sounds\*"; DestDir: "{app}\assets\sounds"; Flags: ignoreversi
 Source: "..\assets\thumbnails\*"; DestDir: "{app}\assets\thumbnails"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Super Bbattle"; Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Super Bbattle.exe"
-Name: "{autodesktop}\Super Bbattle"; Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Super Bbattle.exe"; Tasks: desktopicon
+Name: "{group}\{#CustomAppName}"; Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#CustomExeName}"
+Name: "{autodesktop}\{#CustomAppName}"; Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#CustomExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Super Bbattle}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Super Bbattle.exe"; WorkingDir: "{app}"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#CustomAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#CustomExeName}"; WorkingDir: "{app}"; Flags: nowait; Check: WizardSilent
