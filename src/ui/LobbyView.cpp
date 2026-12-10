@@ -1324,7 +1324,65 @@ void render_lobby_dashboard(
     // 3. RIGHT COLUMN (PLAYERS)
     ImGui::BeginChild("##PlayersColumn", ImVec2(players_w, body_h), true);
     {
+        const float hdr_y = ImGui::GetCursorPosY();
+        const float hdr_pad_y = std::round(2.0f * ui_scale);
+        const float combo_h = ImGui::GetTextLineHeight() + hdr_pad_y * 2.0f;
+        ImGui::SetCursorPosY(hdr_y + std::max(0.0f, (combo_h - ImGui::GetTextLineHeight()) * 0.5f));
         ImGui::TextColored(theme.accent, tr(lang, "PLAYERS (%zu)", "JOGADORES (%zu)", "JUGADORES (%zu)"), state.players.size());
+        {
+            bool self_playing = false;
+            for (const auto& sp : state.players) {
+                if (sp.is_self && sp.status == PlayerStatus::Playing) {
+                    self_playing = true;
+                    break;
+                }
+            }
+            const bool status_locked = state.match_room.active || state.is_hosting || self_playing;
+            const char* lbl_avail = tr(lang, "Available", "Disponível", "Disponible");
+            const char* lbl_unavail = tr(lang, "Unavailable", "Indisponível", "No disponible");
+            const char* preview = state.profile.available ? lbl_avail : lbl_unavail;
+            const float combo_w = std::round(118.0f * ui_scale);
+            const float min_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + std::round(8.0f * ui_scale);
+            const float right_x = std::max(min_x, ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - combo_w);
+            ImGui::SameLine(right_x);
+            ImGui::SetCursorPosY(hdr_y);
+            ImGui::SetNextItemWidth(combo_w);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(std::round(6.0f * ui_scale), hdr_pad_y));
+            ImGui::PushStyleColor(ImGuiCol_Text, state.profile.available ? theme.green : theme.sub);
+            if (status_locked) ImGui::BeginDisabled();
+            if (ImGui::BeginCombo("##SelfStatusCombo", preview)) {
+                ImGui::PopStyleColor();
+                ImGui::PushStyleColor(ImGuiCol_Text, theme.green);
+                if (ImGui::Selectable(lbl_avail, state.profile.available)) {
+                    if (!state.profile.available) {
+                        state.profile.available = true;
+                        if (callbacks.on_status_changed) callbacks.on_status_changed(true);
+                    }
+                }
+                ImGui::PopStyleColor();
+                ImGui::PushStyleColor(ImGuiCol_Text, theme.sub);
+                if (ImGui::Selectable(lbl_unavail, !state.profile.available)) {
+                    if (state.profile.available) {
+                        state.profile.available = false;
+                        if (callbacks.on_status_changed) callbacks.on_status_changed(false);
+                    }
+                }
+                ImGui::PopStyleColor();
+                ImGui::EndCombo();
+                ImGui::PushStyleColor(ImGuiCol_Text, state.profile.available ? theme.green : theme.sub);
+            }
+            if (status_locked) {
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", tr(lang,
+                        "Status is locked while in a match room or game.",
+                        "Status bloqueado durante sala de partida ou jogo.",
+                        "Estado bloqueado durante sala de partida o juego."));
+                }
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+        }
         ImGui::Separator();
 
         ImGui::BeginChild("##PlayersScroll", ImVec2(0.0f, 0.0f), false);

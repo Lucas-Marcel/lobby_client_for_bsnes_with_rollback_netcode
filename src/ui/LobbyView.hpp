@@ -25,6 +25,7 @@ struct LobbyCallbacks {
     std::function<void(const LiveMatch&)> on_watch_match;
     std::function<void(const std::string&)> on_send_chat;
     std::function<void(int)> on_language_changed;
+    std::function<void(bool)> on_status_changed;
 };
 
 /// Draws a clean player initials badge at `pos` with `size`.

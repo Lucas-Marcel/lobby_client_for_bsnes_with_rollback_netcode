@@ -724,6 +724,15 @@ void Application::render() {
         m_lobby.profile.language_idx = std::clamp(lang_idx, 0, 2);
         save_persisted_profile(m_lobby.profile);
     };
+    lobby_cb.on_status_changed = [this](bool available) {
+        m_lobby.profile.available = available;
+        for (auto& p : m_lobby.players) {
+            if (p.is_self) {
+                p.status = available ? ui::PlayerStatus::Available : ui::PlayerStatus::Away;
+            }
+        }
+        m_lobby_client.send_status(available);
+    };
 
     ui::ModalCallbacks modal_cb;
     modal_cb.on_theme_changed = [this](int theme_idx) {
