@@ -345,7 +345,7 @@ bool Application::init(const std::string& title, int width, int height) {
         }
         if (const auto* cfg = m_emulators.find_by_id(inc.emulator)) {
             std::string rom_err;
-            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err)) {
+            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err, inc.rom_hash)) {
                 push_system_chat(
                     std::string(ui::tr(lang,
                         "Incoming challenge from ",
@@ -612,7 +612,11 @@ void Application::render() {
         m_lobby.is_hosting = true;
         m_lobby.hosted_game = game_name;
         if (m_lobby_client.is_connected()) {
-            m_lobby_client.send_host_open(game_name, m_lobby.profile.default_delay);
+            std::string rhash;
+            if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+                rhash = m_emulators.compute_rom_hash(*cfg, game_name);
+            }
+            m_lobby_client.send_host_open(game_name, m_lobby.profile.default_delay, "P2P", rhash);
         } else {
             m_lobby.open_hosts.insert(
                 m_lobby.open_hosts.begin(),
@@ -776,8 +780,8 @@ void Application::render() {
         const auto& inc = m_lobby.incoming_challenge;
         if (const auto* cfg = m_emulators.find_by_id(inc.emulator)) {
             std::string rom_err;
-            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err)) {
-                reason = "Missing ROM (" + inc.game + ").";
+            if (!m_emulators.is_rom_compatible(*cfg, inc.game, &rom_err, inc.rom_hash)) {
+                reason = rom_err.empty() ? ("Missing ROM (" + inc.game + ").") : rom_err;
             }
         }
         if (m_lobby_client.is_connected()) {
@@ -820,7 +824,12 @@ void Application::render() {
             current_hhmm(), "SYSTEM", "Room opened for " + draft.game_name + ". Waiting for opponent...", true
         });
         if (m_lobby_client.is_connected()) {
-            m_lobby_client.send_host_open(draft.game_name, draft.delay_frames, m_lobby.match_room.mode);
+            std::string rhash;
+            if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+                const std::string& cand = !draft.rom_path.empty() ? draft.rom_path : draft.game_name;
+                rhash = m_emulators.compute_rom_hash(*cfg, cand);
+            }
+            m_lobby_client.send_host_open(draft.game_name, draft.delay_frames, m_lobby.match_room.mode, rhash);
         } else {
             m_lobby.open_hosts.insert(
                 m_lobby.open_hosts.begin(),

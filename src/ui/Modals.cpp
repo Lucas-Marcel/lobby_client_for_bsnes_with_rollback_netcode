@@ -597,6 +597,13 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
         ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
         if (ImGui::Button(tr(lang, "Send Challenge##ChalSend", "Enviar Desafio##ChalSend", "Enviar Desafío##ChalSend"), ImVec2(180.0f, 36.0f))) {
+            if (!emus.empty()) {
+                const auto& active_emu = emus[static_cast<size_t>(std::clamp(state.challenge_draft.emulator_idx, 0, static_cast<int>(emus.size()) - 1))];
+                const std::string& candidate = !state.challenge_draft.rom_path.empty()
+                    ? state.challenge_draft.rom_path
+                    : state.challenge_draft.game_name;
+                state.challenge_draft.rom_hash = registry.compute_rom_hash(active_emu, candidate);
+            }
             if (callbacks.on_send_challenge) callbacks.on_send_challenge(state.challenge_draft);
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -616,7 +623,7 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
     std::string inc_rom_err;
     bool inc_rom_ok = false;
     if (const auto* emu = registry.find_by_id(inc_pre.emulator)) {
-        inc_rom_ok = registry.is_rom_compatible(*emu, inc_pre.game, &inc_rom_err);
+        inc_rom_ok = registry.is_rom_compatible(*emu, inc_pre.game, &inc_rom_err, inc_pre.rom_hash);
     } else {
         inc_rom_err = "Emulator '" + inc_pre.emulator + "' is not configured.";
     }

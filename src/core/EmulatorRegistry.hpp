@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace client::core {
@@ -70,8 +72,17 @@ public:
     /// Returns true if a ROM matching `game_name` (or direct file path) exists on disk.
     bool has_rom_for_game(const EmulatorConfig& cfg, const std::string& game_name, std::string* out_path = nullptr) const;
 
-    /// Validates that the ROM exists, has a supported extension for `cfg`, and passes basic header/size sanity checks.
-    bool is_rom_compatible(const EmulatorConfig& cfg, const std::string& path_or_name, std::string* out_reason = nullptr) const;
+    /// Computes cached CRC-32 hex hash of the resolved ROM (stripping 512-byte copier header on .sfc/.smc).
+    std::string compute_rom_hash(const EmulatorConfig& cfg, const std::string& path_or_name) const;
+
+    /// Validates that the ROM exists, has a supported extension for `cfg`, passes header/size sanity checks,
+    /// and (when `expected_hash` is non-empty) matches `expected_hash`.
+    bool is_rom_compatible(
+        const EmulatorConfig& cfg,
+        const std::string& path_or_name,
+        std::string* out_reason = nullptr,
+        const std::string& expected_hash = ""
+    ) const;
 
     /// Returns true if the spawned process handle has exited (and closes the handle).
     static bool poll_process_exited(void*& process_handle);
@@ -86,7 +97,13 @@ private:
         void** out_process_handle = nullptr
     ) const;
 
+    struct CachedRomHash {
+        uintmax_t size = 0;
+        long long mtime = 0;
+        std::string hash;
+    };
     std::vector<EmulatorConfig> m_emulators;
+    mutable std::unordered_map<std::string, CachedRomHash> m_rom_hash_cache;
 };
 
 } // namespace client::core

@@ -336,7 +336,94 @@ bool EmulatorRegistry::has_rom_for_game(const EmulatorConfig& cfg, const std::st
     return false;
 }
 
-bool EmulatorRegistry::is_rom_compatible(const EmulatorConfig& cfg, const std::string& path_or_name, std::string* out_reason) const {
+std::string EmulatorRegistry::compute_rom_hash(const EmulatorConfig& cfg, const std::string& path_or_name) const {
+    std::string resolved;
+    if (!has_rom_for_game(cfg, path_or_name, &resolved)) {
+        return {};
+    }
+    std::error_code ec;
+    const fs::path p(resolved);
+    const uintmax_t fsize = fs::file_size(p, ec);
+    if (ec || fsize == 0) {
+        return {};
+    }
+    const auto ftime = fs::last_write_time(p, ec);
+    const long long mtime_cnt = ec ? 0LL : static_cast<long long>(ftime.time_since_epoch().count());
+
+    auto cit = m_rom_hash_cache.find(resolved);
+    if (cit != m_rom_hash_cache.end() && cit->second.size == fsize && cit->second.mtime == mtime_cnt) {
+        return cit->second.hash;
+    }
+
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs.is_open()) {
+        return {};
+    }
+
+    auto crc32_finish = [](uint32_t crc) -> std::string {
+        crc ^= 0xFFFFFFFFu;
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%08x", crc);
+        return std::string(buf);
+    };
+    auto crc32_update = [](uint32_t crc, const unsigned char* data, size_t len) -> uint32_t {
+        for (size_t i = 0; i < len; ++i) {
+            crc ^= data[i];
+            for (int b = 0; b < 8; ++b) {
+                crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+            }
+        }
+        return crc;
+    };
+
+    const std::string ext = to_lower_ascii(p.extension().string());
+    std::string result;
+
+    if (ext == ".zip") {
+        // Read first local file header (PK\x03\x04) to extract stored uncompressed CRC-32 if present.
+        unsigned char lfh[30] = {};
+        ifs.read(reinterpret_cast<char*>(lfh), sizeof(lfh));
+        if (ifs.gcount() == 30 && lfh[0] == 'P' && lfh[1] == 'K' && lfh[2] == 3 && lfh[3] == 4) {
+            const uint16_t flags = static_cast<uint16_t>(lfh[6] | (lfh[7] << 8));
+            const uint32_t crc = static_cast<uint32_t>(lfh[14]) |
+                                 (static_cast<uint32_t>(lfh[15]) << 8) |
+                                 (static_cast<uint32_t>(lfh[16]) << 16) |
+                                 (static_cast<uint32_t>(lfh[17]) << 24);
+            if ((flags & 0x0008u) == 0 && crc != 0) {
+                char buf[16];
+                std::snprintf(buf, sizeof(buf), "%08x", crc);
+                result = buf;
+            }
+        }
+    }
+
+    if (result.empty()) {
+        ifs.clear();
+        ifs.seekg(0, std::ios::beg);
+        if ((ext == ".sfc" || ext == ".smc") && fsize >= 32768 && (fsize % 1024 == 512)) {
+            ifs.seekg(512, std::ios::beg);
+        }
+        uint32_t crc = 0xFFFFFFFFu;
+        unsigned char buf[65536];
+        while (ifs.good()) {
+            ifs.read(reinterpret_cast<char*>(buf), sizeof(buf));
+            const std::streamsize got = ifs.gcount();
+            if (got <= 0) break;
+            crc = crc32_update(crc, buf, static_cast<size_t>(got));
+        }
+        result = crc32_finish(crc);
+    }
+
+    m_rom_hash_cache[resolved] = CachedRomHash{fsize, mtime_cnt, result};
+    return result;
+}
+
+bool EmulatorRegistry::is_rom_compatible(
+    const EmulatorConfig& cfg,
+    const std::string& path_or_name,
+    std::string* out_reason,
+    const std::string& expected_hash
+) const {
     if (path_or_name.empty()) {
         if (out_reason) *out_reason = "No ROM selected.";
         return false;
@@ -385,6 +472,14 @@ bool EmulatorRegistry::is_rom_compatible(const EmulatorConfig& cfg, const std::s
     } else if (ext == ".sfc" || ext == ".smc") {
         if (fsize < 32768 || (fsize % 1024 != 0 && fsize % 1024 != 512)) {
             if (out_reason) *out_reason = "Incompatible SNES ROM size (corrupt or truncated).";
+            return false;
+        }
+    }
+
+    if (!expected_hash.empty()) {
+        const std::string local_hash = compute_rom_hash(cfg, resolved);
+        if (!local_hash.empty() && local_hash != expected_hash) {
+            if (out_reason) *out_reason = "Incompatible ROM (different checksum/version).";
             return false;
         }
     }

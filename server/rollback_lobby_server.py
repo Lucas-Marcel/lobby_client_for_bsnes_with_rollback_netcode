@@ -82,6 +82,7 @@ class ClientSession:
         self.hosting_emulator = "bsnes"
         self.hosting_delay = 0
         self.hosting_mode = "P2P"
+        self.hosting_rom_hash = ""
 
         self.room_partner_id = ""
         self.room_host_id = ""
@@ -312,6 +313,7 @@ class RollbackLobbyServer:
                     "emulator": s.hosting_emulator,
                     "game": s.hosting_game,
                     "delay": s.hosting_delay,
+                    "rom_hash": s.hosting_rom_hash,
                 })
         await self.broadcast_room(room, {"type": "OPEN_HOSTS", "hosts": hosts})
 
@@ -657,6 +659,7 @@ class RollbackLobbyServer:
                 "format": int(msg.get("format", 2)),
                 "delay": int(msg.get("delay", 2)),
                 "mode": msg.get("mode", "P2P"),
+                "rom_hash": str(msg.get("rom_hash", "")),
             })
 
         elif mtype == "CHALLENGE_RESP":
@@ -690,6 +693,7 @@ class RollbackLobbyServer:
             session.hosting_game = str(msg.get("game", ""))
             session.hosting_delay = int(msg.get("delay", 2))
             session.hosting_mode = str(msg.get("mode", "P2P"))
+            session.hosting_rom_hash = str(msg.get("rom_hash", ""))
             session.status = "AWAY"
             await self.broadcast_open_hosts(session.room)
             await self.broadcast_player_list(session.room)

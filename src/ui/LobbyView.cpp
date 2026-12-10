@@ -1074,7 +1074,7 @@ void render_lobby_dashboard(
                                 }
                             }
                             const bool self_busy = state.match_room.active || state.is_hosting || self_playing;
-                            const bool join_rom_ok = !self_busy && bsnes_cfg && registry.is_rom_compatible(*bsnes_cfg, host.game, &join_err);
+                            const bool join_rom_ok = !self_busy && bsnes_cfg && registry.is_rom_compatible(*bsnes_cfg, host.game, &join_err, host.rom_hash);
                             if (self_busy) {
                                 join_err = tr(lang,
                                     "Finish your current match or leave your room first.",

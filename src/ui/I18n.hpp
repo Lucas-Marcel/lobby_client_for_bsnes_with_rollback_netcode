@@ -35,6 +35,12 @@ inline std::string translate_rom_reason(int lang, const std::string& reason) {
     if (reason == "Cannot read ROM file.") {
         return tr(lang, "Cannot read ROM file.", "Não foi possível ler o arquivo da ROM.", "No se puede leer el archivo de ROM.");
     }
+    if (reason == "Incompatible ROM (different checksum/version).") {
+        return tr(lang,
+            "Incompatible ROM (different checksum/version).",
+            "ROM incompatível (checksum/versão diferente).",
+            "ROM incompatible (checksum/versión diferente).");
+    }
     return reason;
 }
 

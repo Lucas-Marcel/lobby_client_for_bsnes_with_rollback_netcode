@@ -87,6 +87,7 @@ struct ChallengeDraft {
     int format_idx = 0;   // 0: FT2, 1: FT3
     int mode_idx = 0;     // 0: P2P, 1: RELAY
     int delay_frames = 0; // 0..7
+    std::string rom_hash;
 };
 
 struct HostDraft {
@@ -108,6 +109,7 @@ struct IncomingChallenge {
     int format_num = 2;
     std::string mode = "P2P";
     int delay_frames = 0;
+    std::string rom_hash;
 };
 
 struct UserProfile {
@@ -131,6 +133,7 @@ struct HostedRoom {
     std::string game;
     int delay_frames = 0;
     bool is_self = false;
+    std::string rom_hash;
 };
 
 struct MatchRoomState {

@@ -437,6 +437,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             h.game         = item.value("game", "");
             h.delay_frames = item.value("delay", 0);
             h.is_self      = (h.host_name == m_self_name);
+            h.rom_hash     = item.value("rom_hash", "");
             state.open_hosts.push_back(std::move(h));
         }
     } else if (type == "LIVE_MATCHES" && msg.contains("matches") && msg["matches"].is_array()) {
@@ -464,6 +465,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         inc.format          = (inc.format_num == 3) ? "FT3" : "FT2";
         inc.mode            = msg.value("mode", "P2P");
         inc.delay_frames    = msg.value("delay", 0);
+        inc.rom_hash        = msg.value("rom_hash", "");
         state.incoming_challenge = inc;
         if (m_callbacks.on_incoming_challenge) {
             m_callbacks.on_incoming_challenge(inc);
@@ -527,6 +529,9 @@ void LobbyClient::send_challenge(const ui::ChallengeDraft& draft) {
         {"delay", draft.delay_frames},
         {"mode", draft.mode_idx == 1 ? "RELAY" : "P2P"}
     };
+    if (!draft.rom_hash.empty()) {
+        msg["rom_hash"] = draft.rom_hash;
+    }
     send_json_line(msg.dump());
 }
 
@@ -548,15 +553,19 @@ void LobbyClient::send_challenge_response(const ui::IncomingChallenge& inc, bool
     send_json_line(msg.dump());
 }
 
-void LobbyClient::send_host_open(const std::string& game, int delay, const std::string& mode) {
+void LobbyClient::send_host_open(const std::string& game, int delay, const std::string& mode, const std::string& rom_hash) {
     if (!m_connected || game.empty()) return;
-    send_json_line(nlohmann::json({
+    nlohmann::json msg = {
         {"type", "HOST_OPEN"},
         {"emulator", "bsnes"},
         {"game", game},
         {"delay", delay},
         {"mode", mode}
-    }).dump());
+    };
+    if (!rom_hash.empty()) {
+        msg["rom_hash"] = rom_hash;
+    }
+    send_json_line(msg.dump());
 }
 
 void LobbyClient::send_host_cancel() {
