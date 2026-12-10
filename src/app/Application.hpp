@@ -10,6 +10,7 @@
 #include "netcode/AutoUpdater.hpp"
 #include "netcode/LobbyClient.hpp"
 #include "netcode/RollbackSession.hpp"
+#include "netcode/RomPackSync.hpp"
 #include "ui/LobbyState.hpp"
 #include "ui/TextureAtlas.hpp"
 
@@ -62,6 +63,7 @@ private:
     core::EmulatorRegistry m_emulators;
     netcode::LobbyClient m_lobby_client;
     netcode::AutoUpdater m_updater;
+    netcode::RomPackSync m_rompack_sync;
     bool m_update_prompted = false;
     void* m_active_emu_process = nullptr;
     std::unique_ptr<CoreHost> m_core;

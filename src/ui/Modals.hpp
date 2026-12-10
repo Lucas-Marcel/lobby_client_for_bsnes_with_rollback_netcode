@@ -22,6 +22,7 @@ struct ModalCallbacks {
     std::function<void()> on_profile_saved;
     std::function<void()> on_close_spectate;
     std::function<void()> on_exit_app;
+    std::function<void()> on_sync_rompack;
 };
 
 /// Renders whichever modal is currently active in `state.active_modal`.

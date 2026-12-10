@@ -399,15 +399,17 @@ void render_lobby_dashboard(
     };
 
     static int last_rom_scan_frame = -1000;
+    static int last_rompack_rev = -1;
     static std::vector<std::string> cached_bsnes_roms;
     const int cur_frame = ImGui::GetFrameCount();
-    if (cur_frame - last_rom_scan_frame > 180) {
+    if (cur_frame - last_rom_scan_frame > 180 || last_rompack_rev != state.rompack_sync_rev) {
         if (const auto* bsnes_cfg = registry.find_by_id("bsnes")) {
             cached_bsnes_roms = registry.scan_roms(*bsnes_cfg);
         } else {
             cached_bsnes_roms.clear();
         }
         last_rom_scan_frame = cur_frame;
+        last_rompack_rev = state.rompack_sync_rev;
     }
 
     std::vector<RomCardItem> all_rom_items;
@@ -609,7 +611,26 @@ void render_lobby_dashboard(
 
             if (rom_items.empty()) {
                 if (all_rom_items.empty()) {
-                    ImGui::TextColored(theme.muted, "No SNES ROMs found in the configured ROM folder.");
+                    if (state.rompack_busy) {
+                        ImGui::TextColored(theme.accent, "%s",
+                            state.rompack_status.empty() ? "Syncing ROM pack..." : state.rompack_status.c_str());
+                    } else {
+                        ImGui::TextColored(theme.muted, "%s", tr(lang,
+                            "No SNES ROMs found in the configured ROM folder.",
+                            "Nenhuma ROM de SNES encontrada na pasta de ROMs.",
+                            "No se encontraron ROMs de SNES en la carpeta de ROMs."));
+                        if (state.rompack_configured) {
+                            ImGui::Spacing();
+                            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Button, theme.accent);
+                            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 16, 24, 255));
+                            if (ImGui::Button(tr(lang, "Download ROM Pack##EmptySync", "Baixar Pacote de ROMs##EmptySync", "Descargar Pack de ROMs##EmptySync"), ImVec2(std::round(180.0f * ui_scale), std::round(30.0f * ui_scale)))) {
+                                if (callbacks.on_sync_rompack) callbacks.on_sync_rompack();
+                            }
+                            ImGui::PopStyleColor(2);
+                            ImGui::PopStyleVar();
+                        }
+                    }
                 } else {
                     ImGui::TextColored(theme.muted, "No ROMs match '%s'.", state.rom_search);
                 }

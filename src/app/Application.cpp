@@ -469,6 +469,12 @@ bool Application::init(const std::string& title, int width, int height) {
     apply_dark_titlebar(m_window);
 #endif
     m_updater.start_check(m_lobby.profile.server_host);
+    m_lobby.rompack_configured = m_rompack_sync.is_configured();
+    if (m_lobby.rompack_configured) {
+        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+            m_rompack_sync.start_sync(cfg->roms_dir, false);
+        }
+    }
 
     m_running = true;
     return true;
@@ -544,6 +550,21 @@ void Application::update(double /*dt_seconds*/) {
     }
     poll_chat_bridge();
     poll_spectate();
+    {
+        const auto rst = m_rompack_sync.state();
+        m_lobby.rompack_busy = (rst == netcode::RomPackState::Checking ||
+                                rst == netcode::RomPackState::Downloading ||
+                                rst == netcode::RomPackState::Extracting);
+        m_lobby.rompack_status = m_rompack_sync.status_message();
+        bool sync_ok = false;
+        std::string sync_msg;
+        if (m_rompack_sync.consume_finished(sync_ok, sync_msg)) {
+            m_lobby.rompack_sync_rev++;
+            if (!sync_msg.empty()) {
+                push_system_chat(sync_msg);
+            }
+        }
+    }
     if (ust == netcode::UpdateState::ReadyToRestart) {
         m_running = false;
     }
@@ -737,6 +758,12 @@ void Application::render() {
         }
         m_lobby_client.send_status(available);
     };
+    lobby_cb.on_sync_rompack = [this]() {
+        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+            m_rompack_sync.start_sync(cfg->roms_dir, true);
+            push_system_chat("Checking ROM pack for updates...");
+        }
+    };
 
     ui::ModalCallbacks modal_cb;
     modal_cb.on_theme_changed = [this](int theme_idx) {
@@ -750,6 +777,7 @@ void Application::render() {
     modal_cb.on_exit_app = [this]() {
         m_running = false;
     };
+    modal_cb.on_sync_rompack = lobby_cb.on_sync_rompack;
     modal_cb.on_close_spectate = [this]() {
         stop_spectate();
     };

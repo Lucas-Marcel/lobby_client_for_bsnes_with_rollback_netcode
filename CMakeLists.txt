@@ -37,6 +37,7 @@ add_executable(rollback_client WIN32
     src/netcode/AutoUpdater.cpp
     src/netcode/LobbyClient.cpp
     src/netcode/RollbackSession.cpp
+    src/netcode/RomPackSync.cpp
     src/ui/Theme.cpp
     src/ui/TextureAtlas.cpp
     src/ui/FileDialogs.cpp

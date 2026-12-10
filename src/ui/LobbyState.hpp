@@ -191,6 +191,11 @@ struct LobbyState {
     char chat_input[512] = {};
     bool scroll_chat_to_bottom = false;
 
+    bool rompack_configured = false;
+    bool rompack_busy = false;
+    std::string rompack_status;
+    int rompack_sync_rev = 0;
+
     static LobbyState create_preview_state() {
         LobbyState s;
         std::random_device rd;

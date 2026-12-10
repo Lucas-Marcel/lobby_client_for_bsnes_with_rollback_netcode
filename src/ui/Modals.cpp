@@ -307,7 +307,7 @@ void save_bsnes_av_settings(const core::EmulatorRegistry& registry, const BsnesA
     write_bml_lines(path, lines);
 }
 
-void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, const ThemePalette& theme, netcode::AutoUpdater* updater) {
+void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, const ThemePalette& theme, const ModalCallbacks& callbacks, netcode::AutoUpdater* updater) {
     static bool loaded = false;
     static BsnesAvSettings av;
 
@@ -401,6 +401,17 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             loaded = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (state.rompack_configured) {
+            if (state.rompack_busy) ImGui::BeginDisabled();
+            if (ImGui::Button(tr(lang, "Sync ROMs##SetRomSync", "Sincronizar ROMs##SetRomSync", "Sincronizar ROMs##SetRomSync"), ImVec2(145.0f, 34.0f))) {
+                if (callbacks.on_sync_rompack) callbacks.on_sync_rompack();
+                state.active_modal = ModalType::None;
+                ImGui::CloseCurrentPopup();
+            }
+            if (state.rompack_busy) ImGui::EndDisabled();
+            ImGui::SameLine();
         }
         ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 165.0f);
         if (ImGui::Button(tr(lang, "Check Updates##SetUpd", "Buscar Atualizações##SetUpd", "Buscar Actualizaciones##SetUpd"), ImVec2(165.0f, 34.0f))) {
@@ -1647,7 +1658,7 @@ void render_active_modal(
             return;
         case ModalType::Settings:
             ImGui::OpenPopup("Settings##Modal1");
-            render_settings_modal(state, registry, theme, updater);
+            render_settings_modal(state, registry, theme, callbacks, updater);
             break;
         case ModalType::ChallengePlayer:
             ImGui::OpenPopup("Challenge Player##Modal2");
