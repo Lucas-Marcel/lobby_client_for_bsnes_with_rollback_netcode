@@ -1448,7 +1448,8 @@ void render_lobby_dashboard(
                     count_w = ImGui::CalcTextSize(spec_buf).x;
                 }
                 const ImVec2 flag_sz(20.0f, 13.0f);
-                const float watch_area_w = (match.spectators > 0) ? (38.0f + count_w) : 10.0f;
+                const float icon_sz = std::round(22.0f * ui_scale);
+                const float watch_area_w = (match.spectators > 0) ? (icon_sz + 16.0f + count_w) : (icon_sz + 14.0f);
                 const float content_w = mw - watch_area_w;
                 const float vs_w = ImGui::CalcTextSize("vs").x;
                 const float vs_cx = mp0.x + content_w * 0.50f;
@@ -1474,13 +1475,12 @@ void render_lobby_dashboard(
                 pdl->AddText(ImVec2(p2_name_x, mp0.y + 3.0f), to_imu32(theme.text), match.p2_name.c_str());
                 pdl->PopClipRect();
 
-                // Spectator icon + viewer count on the far right (shown when someone is watching)
+                // Always show spectator eye icon on the far right; show viewer count next to it when > 0
                 if (match.spectators > 0) {
                     const float count_x = mp0.x + mw - 10.0f - count_w;
                     const float count_y = mp0.y + (mh - ImGui::GetTextLineHeight()) * 0.5f;
                     pdl->AddText(ImVec2(count_x, count_y), to_imu32(theme.accent), spec_buf);
                     if (atlas.icon_spectators) {
-                        const float icon_sz = 22.0f;
                         const ImVec2 wp0(count_x - 4.0f - icon_sz, mp0.y + (mh - icon_sz) * 0.5f);
                         pdl->AddImage(
                             reinterpret_cast<ImTextureID>(atlas.icon_spectators),
@@ -1491,6 +1491,16 @@ void render_lobby_dashboard(
                             mhov ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 225)
                         );
                     }
+                } else if (atlas.icon_spectators) {
+                    const ImVec2 wp0(mp0.x + mw - 10.0f - icon_sz, mp0.y + (mh - icon_sz) * 0.5f);
+                    pdl->AddImage(
+                        reinterpret_cast<ImTextureID>(atlas.icon_spectators),
+                        wp0,
+                        ImVec2(wp0.x + icon_sz, wp0.y + icon_sz),
+                        ImVec2(0.0f, 0.0f),
+                        ImVec2(1.0f, 1.0f),
+                        mhov ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 190)
+                    );
                 }
 
                 char sub_buf[128];
