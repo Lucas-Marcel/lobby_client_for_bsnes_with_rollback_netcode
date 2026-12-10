@@ -17,7 +17,7 @@ struct AudioWASAPI : AudioDriver {
     super.setBlocking(false);
     super.setChannels(2);
     super.setFrequency(48000);
-    super.setLatency(40);
+    super.setLatency(32);
     return initialize();
   }
 
@@ -42,7 +42,7 @@ struct AudioWASAPI : AudioDriver {
   }
 
   auto hasLatencies() -> vector<uint> override {
-    return {0, 20, 40, 60, 80, 100};
+    return {0, 20, 32, 40, 60, 80, 100};
   }
 
   auto setExclusive(bool exclusive) -> bool override { return initialize(); }

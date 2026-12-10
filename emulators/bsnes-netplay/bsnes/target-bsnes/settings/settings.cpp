@@ -37,7 +37,7 @@ auto Settings::process(bool load) -> void {
     //initialize non-static default settings
     video.driver = ruby::Video::safestDriver();
     audio.driver = ruby::Audio::optimalDriver();
-    audio.latency = 40;
+    audio.latency = 32;
     input.driver = ruby::Input::safestDriver();
   }
 
@@ -79,7 +79,7 @@ auto Settings::process(bool load) -> void {
   bind(natural, "Audio/Latency",   audio.latency);
   if(load && audio.driver == "waveOut" && audio.latency == 512) {
     audio.driver = ruby::Audio::optimalDriver();
-    audio.latency = 40;
+    audio.latency = 32;
   }
 
   bind(boolean, "Audio/Mute",          audio.mute);

@@ -63,7 +63,7 @@ struct BsnesAvSettings {
     int volume = 100;
     int balance = 50;
     int freq_idx = 2; // 0: 32000, 1: 44100, 2: 48000, 3: 96000
-    int latency = 40;
+    int latency = 32;
     bool audio_blocking = true;
     bool audio_dynamic = false;
 };
@@ -158,8 +158,8 @@ void load_bsnes_av_settings(const core::EmulatorRegistry& registry, BsnesAvSetti
                 for (int i = 0; i < 4; ++i) if (f == kFreqs[i]) out.freq_idx = i;
             }
             else if (key == "Latency") {
-                const int v = as_int(40);
-                out.latency = (v > 100) ? 40 : std::clamp(v, 0, 100);
+                const int v = as_int(32);
+                out.latency = (v > 100) ? 32 : std::clamp(v, 0, 100);
             }
             else if (key == "Blocking") out.audio_blocking = as_bool(true);
             else if (key == "Dynamic") out.audio_dynamic = as_bool(false);
