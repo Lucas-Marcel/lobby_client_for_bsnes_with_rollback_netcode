@@ -38,7 +38,8 @@ struct Settings : Markup::Node {
     bool blocking = true;
     bool dynamic = false;
     uint frequency = 48000;
-    uint latency = 0;
+    uint latency = 32;
+    uint latencyVersion = 0;
 
     bool mute = false;
     bool muteUnfocused = false;

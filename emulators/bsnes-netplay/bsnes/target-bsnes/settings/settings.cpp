@@ -77,9 +77,15 @@ auto Settings::process(bool load) -> void {
   bind(boolean, "Audio/Dynamic",   audio.dynamic);
   bind(natural, "Audio/Frequency", audio.frequency);
   bind(natural, "Audio/Latency",   audio.latency);
-  if(load && audio.driver == "waveOut" && audio.latency == 512) {
-    audio.driver = ruby::Audio::optimalDriver();
-    audio.latency = 32;
+  bind(natural, "Audio/LatencyVersion", audio.latencyVersion);
+  static constexpr uint kTargetLatencyVersion = 2;
+  if(load && audio.latencyVersion < kTargetLatencyVersion) {
+    if((audio.driver == "waveOut" && audio.latency == 512) ||
+       (audio.driver == "WASAPI" && (audio.latency == 40 || audio.latency == 0))) {
+      audio.driver = ruby::Audio::optimalDriver();
+      audio.latency = 32;
+    }
+    audio.latencyVersion = kTargetLatencyVersion;
   }
 
   bind(boolean, "Audio/Mute",          audio.mute);
