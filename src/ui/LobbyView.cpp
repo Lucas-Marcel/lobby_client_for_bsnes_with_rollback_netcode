@@ -787,8 +787,10 @@ void render_lobby_dashboard(
 
                 // Dedicated Host Match button on the right of the roulette (pixel-centered text)
                 ImGui::SameLine(0.0f, std::round(10.0f * ui_scale));
-                const float host_btn_h = std::round(46.0f * ui_scale);
-                ImGui::SetCursorPosY(std::round(12.0f * ui_scale) + std::max(0.0f, (row_h - host_btn_h) * 0.5f));
+                const float host_btn_h = std::round(44.0f * ui_scale);
+                const float host_x = ImGui::GetCursorPosX();
+                const float host_y = std::round(8.0f * ui_scale) + std::max(0.0f, (row_h - host_btn_h) * 0.42f);
+                ImGui::SetCursorPosY(host_y);
                 {
                     const ImVec2 hsz(std::max(72.0f, host_col_w - std::round(12.0f * ui_scale)), host_btn_h);
                     const ImVec2 hp0 = ImGui::GetCursorScreenPos();
@@ -826,6 +828,43 @@ void render_lobby_dashboard(
                             state.host_draft.rom_path = rom_items[state.selected_rom_idx].full_path;
                             state.host_draft.delay_frames = state.profile.default_delay;
                             state.active_modal = ModalType::HostMatch;
+                        }
+                    }
+
+                    if (state.rompack_configured) {
+                        const float sync_h = std::round(24.0f * ui_scale);
+                        ImGui::SetCursorPos(ImVec2(host_x, host_y + host_btn_h + std::round(6.0f * ui_scale)));
+                        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+                        if (state.rompack_busy) ImGui::BeginDisabled();
+                        const bool sclick = ImGui::InvisibleButton("##SyncRomBtn", ImVec2(hsz.x, sync_h));
+                        const bool shov = ImGui::IsItemHovered();
+                        if (state.rompack_busy) ImGui::EndDisabled();
+
+                        dl->AddRectFilled(sp0, ImVec2(sp0.x + hsz.x, sp0.y + sync_h),
+                            shov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f);
+                        dl->AddRect(sp0, ImVec2(sp0.x + hsz.x, sp0.y + sync_h),
+                            shov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f);
+                        const char* slabel = state.rompack_busy
+                            ? tr(lang, "Syncing...", "Sincronizando...", "Sincronizando...")
+                            : tr(lang, "Sync ROMs", "Sincronizar ROMs", "Sincronizar ROMs");
+                        const float sfsz = std::max(11.0f, std::round(ImGui::GetFontSize() * 0.88f));
+                        const ImVec2 sts = ImGui::GetFont()->CalcTextSizeA(sfsz, 10000.0f, 0.0f, slabel);
+                        dl->AddText(ImGui::GetFont(), sfsz,
+                            ImVec2(sp0.x + (hsz.x - sts.x) * 0.5f, sp0.y + (sync_h - sts.y) * 0.5f - 0.5f),
+                            state.rompack_busy ? to_imu32(theme.muted) : to_imu32(theme.accent), slabel);
+
+                        const char* cap = tr(lang,
+                            "Download more ROMs if available",
+                            "Baixar mais ROMs se disponível",
+                            "Descargar más ROMs si hay");
+                        const float cfsz = std::max(9.0f, std::round(ImGui::GetFontSize() * 0.72f));
+                        const ImVec2 cts = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap);
+                        dl->AddText(ImGui::GetFont(), cfsz,
+                            ImVec2(sp0.x + (hsz.x - cts.x) * 0.5f, sp0.y + sync_h + std::round(3.0f * ui_scale)),
+                            to_imu32(theme.muted), cap);
+
+                        if (sclick && !state.rompack_busy && callbacks.on_sync_rompack) {
+                            callbacks.on_sync_rompack();
                         }
                     }
                 }

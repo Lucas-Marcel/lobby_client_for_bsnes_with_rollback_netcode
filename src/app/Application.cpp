@@ -470,11 +470,6 @@ bool Application::init(const std::string& title, int width, int height) {
 #endif
     m_updater.start_check(m_lobby.profile.server_host);
     m_lobby.rompack_configured = m_rompack_sync.is_configured();
-    if (m_lobby.rompack_configured) {
-        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
-            m_rompack_sync.start_sync(cfg->roms_dir, false);
-        }
-    }
 
     m_running = true;
     return true;
