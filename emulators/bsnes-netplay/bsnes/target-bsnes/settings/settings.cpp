@@ -37,6 +37,7 @@ auto Settings::process(bool load) -> void {
     //initialize non-static default settings
     video.driver = ruby::Video::safestDriver();
     audio.driver = ruby::Audio::optimalDriver();
+    audio.latency = 40;
     input.driver = ruby::Input::safestDriver();
   }
 
