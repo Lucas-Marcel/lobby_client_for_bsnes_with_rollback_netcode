@@ -146,7 +146,7 @@ void draw_player_row(
     bool self_busy = state.match_room.active || state.is_hosting;
     if (!self_busy) {
         for (const auto& sp : state.players) {
-            if (sp.is_self && sp.status != PlayerStatus::Available) {
+            if (sp.is_self && sp.status == PlayerStatus::Playing) {
                 self_busy = true;
                 break;
             }

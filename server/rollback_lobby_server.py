@@ -641,7 +641,7 @@ class RollbackLobbyServer:
             target = self.clients.get(str(msg.get("target_id", "")))
             if not target:
                 return
-            if session.status != "AVAILABLE" or target.status != "AVAILABLE" or session.hosting_game or session.room_partner_id or target.hosting_game or target.room_partner_id:
+            if session.status == "PLAYING" or target.status != "AVAILABLE" or session.hosting_game or session.room_partner_id or target.hosting_game or target.room_partner_id:
                 await session.send({
                     "type": "CHALLENGE_REJECTED",
                     "from_name": target.name,
@@ -664,7 +664,7 @@ class RollbackLobbyServer:
             if not challenger:
                 return
             if msg.get("accept", False):
-                if session.status != "AVAILABLE" or challenger.status != "AVAILABLE" or session.hosting_game or session.room_partner_id or challenger.hosting_game or challenger.room_partner_id:
+                if session.status != "AVAILABLE" or challenger.status == "PLAYING" or session.hosting_game or session.room_partner_id or challenger.hosting_game or challenger.room_partner_id:
                     await session.send({"type": "CHALLENGE_REJECTED", "from_name": challenger.name, "reason": "Player is no longer available."})
                     await challenger.send({"type": "CHALLENGE_REJECTED", "from_name": session.name, "reason": "Player is no longer available."})
                     return
