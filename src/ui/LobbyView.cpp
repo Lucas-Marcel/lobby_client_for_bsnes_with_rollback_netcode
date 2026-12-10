@@ -853,15 +853,18 @@ void render_lobby_dashboard(
                             ImVec2(sp0.x + (hsz.x - sts.x) * 0.5f, sp0.y + (sync_h - sts.y) * 0.5f - 0.5f),
                             state.rompack_busy ? to_imu32(theme.muted) : to_imu32(theme.accent), slabel);
 
-                        const char* cap = tr(lang,
-                            "Download more ROMs if available",
-                            "Baixar mais ROMs se disponível",
-                            "Descargar más ROMs si hay");
+                        const char* cap1 = tr(lang, "Download more ROMs", "Baixar mais ROMs", "Descargar más ROMs");
+                        const char* cap2 = tr(lang, "if available", "se disponível", "si hay disponibles");
                         const float cfsz = std::max(9.0f, std::round(ImGui::GetFontSize() * 0.72f));
-                        const ImVec2 cts = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap);
+                        const ImVec2 cts1 = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap1);
+                        const ImVec2 cts2 = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap2);
+                        const float cap_y = sp0.y + sync_h + std::round(2.0f * ui_scale);
                         dl->AddText(ImGui::GetFont(), cfsz,
-                            ImVec2(sp0.x + (hsz.x - cts.x) * 0.5f, sp0.y + sync_h + std::round(3.0f * ui_scale)),
-                            to_imu32(theme.muted), cap);
+                            ImVec2(sp0.x + (hsz.x - cts1.x) * 0.5f, cap_y),
+                            to_imu32(theme.muted), cap1);
+                        dl->AddText(ImGui::GetFont(), cfsz,
+                            ImVec2(sp0.x + (hsz.x - cts2.x) * 0.5f, cap_y + cts1.y + 1.0f),
+                            to_imu32(theme.muted), cap2);
 
                         if (sclick && !state.rompack_busy && callbacks.on_sync_rompack) {
                             callbacks.on_sync_rompack();
