@@ -129,6 +129,12 @@ private:
     std::atomic<bool> m_ping_running{false};
     std::thread m_ping_thread;
     std::mutex m_ping_mtx;
+    std::atomic<bool> m_dns_busy{false};
+    std::thread m_connect_thread;
+    std::mutex m_connect_mtx;
+    uintptr_t m_pending_socket = ~static_cast<uintptr_t>(0);
+    bool m_pending_connected = false;
+    bool m_pending_connecting = false;
     std::vector<PeerTarget> m_peer_targets;
     std::unordered_map<std::string, PeerPingState> m_peer_pings;
     LobbyClientCallbacks m_callbacks;

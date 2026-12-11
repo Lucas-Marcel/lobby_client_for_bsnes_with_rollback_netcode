@@ -1,6 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -51,8 +54,11 @@ public:
     bool remove_emulator(const std::string& id);
     const EmulatorConfig* find_by_id(const std::string& id) const;
 
-    /// Scans `cfg.roms_dir` for files matching `cfg.rom_extensions`.
+    /// Scans `cfg.roms_dir` for files matching `cfg.rom_extensions` (non-blocking, cached with background refresh).
     std::vector<std::string> scan_roms(const EmulatorConfig& cfg) const;
+
+    /// Forces the next `scan_roms` call to refresh in the background.
+    void invalidate_rom_cache(const std::string& emu_id = "") const;
 
     /// Launches an emulator process offline with the selected ROM.
     bool launch_offline(const EmulatorConfig& cfg, const std::string& rom_path, std::string& out_error) const;
@@ -102,8 +108,10 @@ private:
         long long mtime = 0;
         std::string hash;
     };
+    struct ScanCacheState;
     std::vector<EmulatorConfig> m_emulators;
     mutable std::unordered_map<std::string, CachedRomHash> m_rom_hash_cache;
+    std::shared_ptr<ScanCacheState> m_scan_cache;
 };
 
 } // namespace client::core

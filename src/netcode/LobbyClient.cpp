@@ -79,7 +79,17 @@ LobbyClient::LobbyClient() {
 
 LobbyClient::~LobbyClient() {
     stop_ping_worker();
+    if (m_connect_thread.joinable()) {
+        m_connect_thread.join();
+    }
 #ifdef _WIN32
+    {
+        std::lock_guard<std::mutex> lk(m_connect_mtx);
+        if (m_pending_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
+            closesocket(static_cast<SOCKET>(m_pending_socket));
+            m_pending_socket = static_cast<uintptr_t>(INVALID_SOCKET);
+        }
+    }
     if (m_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
         closesocket(static_cast<SOCKET>(m_socket));
         m_socket = static_cast<uintptr_t>(INVALID_SOCKET);
@@ -98,6 +108,15 @@ void LobbyClient::set_callbacks(LobbyClientCallbacks callbacks) {
 void LobbyClient::disconnect(ui::LobbyState& state) {
     stop_ping_worker();
 #ifdef _WIN32
+    {
+        std::lock_guard<std::mutex> lk(m_connect_mtx);
+        if (m_pending_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
+            closesocket(static_cast<SOCKET>(m_pending_socket));
+            m_pending_socket = static_cast<uintptr_t>(INVALID_SOCKET);
+        }
+        m_pending_connected = false;
+        m_pending_connecting = false;
+    }
     if (m_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
         closesocket(static_cast<SOCKET>(m_socket));
         m_socket = static_cast<uintptr_t>(INVALID_SOCKET);
@@ -154,51 +173,74 @@ void LobbyClient::send_login(const ui::LobbyState& state) {
 void LobbyClient::try_connect(ui::LobbyState& state) {
 #ifdef _WIN32
     if (!m_wsa_init) return;
+
+    {
+        std::lock_guard<std::mutex> lk(m_connect_mtx);
+        if (m_pending_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
+            m_socket = m_pending_socket;
+            m_pending_socket = static_cast<uintptr_t>(INVALID_SOCKET);
+            m_connected = m_pending_connected;
+            m_connecting = m_pending_connecting;
+            m_pending_connected = false;
+            m_pending_connecting = false;
+            if (m_connected) {
+                state.connected = true;
+                state.status_banner = "Connected";
+                send_login(state);
+            }
+            return;
+        }
+    }
+
+    if (m_dns_busy.load()) return;
+
     const auto now = std::chrono::steady_clock::now();
     if (m_last_attempt.time_since_epoch().count() != 0 &&
         std::chrono::duration_cast<std::chrono::seconds>(now - m_last_attempt).count() < 5) {
         return;
     }
     m_last_attempt = now;
+    m_dns_busy.store(true);
 
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-
-    addrinfo* res = nullptr;
-    const std::string port_str = std::to_string(state.profile.server_port);
-    if (getaddrinfo(state.profile.server_host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
-        return;
+    if (m_connect_thread.joinable()) {
+        m_connect_thread.join();
     }
 
-    SOCKET sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (sock == INVALID_SOCKET) {
-        freeaddrinfo(res);
-        return;
-    }
+    const std::string host = state.profile.server_host;
+    const int port = state.profile.server_port;
+    m_connect_thread = std::thread([this, host, port]() {
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
 
-    int ka = 1;
-    setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&ka), sizeof(ka));
-    u_long nonblock = 1;
-    ioctlsocket(sock, FIONBIO, &nonblock);
+        addrinfo* res = nullptr;
+        const std::string port_str = std::to_string(port);
+        if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) == 0 && res) {
+            SOCKET sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+            if (sock != INVALID_SOCKET) {
+                int ka = 1;
+                setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&ka), sizeof(ka));
+                u_long nonblock = 1;
+                ioctlsocket(sock, FIONBIO, &nonblock);
 
-    const int rc = ::connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
-    freeaddrinfo(res);
-
-    if (rc == 0) {
-        m_socket = static_cast<uintptr_t>(sock);
-        m_connected = true;
-        m_connecting = false;
-        state.connected = true;
-        state.status_banner = "Connected";
-        send_login(state);
-    } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
-        m_socket = static_cast<uintptr_t>(sock);
-        m_connecting = true;
-    } else {
-        closesocket(sock);
-    }
+                const int rc = ::connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
+                if (rc == 0 || WSAGetLastError() == WSAEWOULDBLOCK) {
+                    std::lock_guard<std::mutex> lk(m_connect_mtx);
+                    if (m_pending_socket != static_cast<uintptr_t>(INVALID_SOCKET)) {
+                        closesocket(static_cast<SOCKET>(m_pending_socket));
+                    }
+                    m_pending_socket = static_cast<uintptr_t>(sock);
+                    m_pending_connected = (rc == 0);
+                    m_pending_connecting = (rc != 0);
+                } else {
+                    closesocket(sock);
+                }
+            }
+            freeaddrinfo(res);
+        }
+        m_dns_busy.store(false);
+    });
 #else
     (void)state;
 #endif

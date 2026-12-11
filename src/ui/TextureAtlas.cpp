@@ -677,6 +677,10 @@ SDL_Texture* TextureAtlas::thumbnail(const std::string& rom_stem) const {
         return tex;
     }
 
+    // Cache negative lookup so we don't re-probe disk every frame;
+    // m_dl_ready (checked above) will overwrite this entry if the background fetch succeeds.
+    m_thumbnails.emplace(rom_stem, nullptr);
+
     // Queue background fetch from Libretro thumbnails CDN
     {
         std::lock_guard<std::mutex> lock(m_dl_mutex);

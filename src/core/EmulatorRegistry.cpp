@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -111,9 +112,47 @@ std::string find_bsnes_roms_dir() {
     return "";
 }
 
+struct CachedRomScan {
+    std::string roms_dir;
+    std::string rom_extensions;
+    std::vector<std::string> files;
+    std::chrono::steady_clock::time_point last_scan{};
+    bool scanning = false;
+};
+
+std::vector<std::string> scan_roms_sync(const std::string& roms_dir, const std::string& rom_extensions) {
+    std::vector<std::string> results;
+    if (roms_dir.empty()) {
+        return results;
+    }
+
+    std::error_code ec;
+    const fs::path dir(roms_dir);
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) {
+        return results;
+    }
+
+    const auto exts = split_extensions(rom_extensions);
+    for (const auto& entry : fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string ext = to_lower_ascii(entry.path().extension().string());
+        if (exts.empty() || std::find(exts.begin(), exts.end(), ext) != exts.end()) {
+            results.push_back(entry.path().string());
+        }
+    }
+    std::sort(results.begin(), results.end());
+    return results;
+}
+
 } // namespace
 
-EmulatorRegistry::EmulatorRegistry() {
+struct EmulatorRegistry::ScanCacheState {
+    std::mutex mtx;
+    std::unordered_map<std::string, CachedRomScan> entries;
+};
+
+EmulatorRegistry::EmulatorRegistry()
+    : m_scan_cache(std::make_shared<ScanCacheState>()) {
     populate_defaults();
 }
 
@@ -246,28 +285,66 @@ const EmulatorConfig* EmulatorRegistry::find_by_id(const std::string& id) const 
     return nullptr;
 }
 
-std::vector<std::string> EmulatorRegistry::scan_roms(const EmulatorConfig& cfg) const {
-    std::vector<std::string> results;
-    if (cfg.roms_dir.empty()) {
-        return results;
-    }
-
-    std::error_code ec;
-    const fs::path dir(cfg.roms_dir);
-    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) {
-        return results;
-    }
-
-    const auto exts = split_extensions(cfg.rom_extensions);
-    for (const auto& entry : fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        const std::string ext = to_lower_ascii(entry.path().extension().string());
-        if (exts.empty() || std::find(exts.begin(), exts.end(), ext) != exts.end()) {
-            results.push_back(entry.path().string());
+void EmulatorRegistry::invalidate_rom_cache(const std::string& emu_id) const {
+    if (!m_scan_cache) return;
+    std::lock_guard<std::mutex> lk(m_scan_cache->mtx);
+    if (emu_id.empty()) {
+        for (auto& [k, entry] : m_scan_cache->entries) {
+            entry.last_scan = {};
+        }
+    } else {
+        auto it = m_scan_cache->entries.find(emu_id);
+        if (it != m_scan_cache->entries.end()) {
+            it->second.last_scan = {};
         }
     }
-    std::sort(results.begin(), results.end());
-    return results;
+}
+
+std::vector<std::string> EmulatorRegistry::scan_roms(const EmulatorConfig& cfg) const {
+    if (cfg.roms_dir.empty() || !m_scan_cache) {
+        return {};
+    }
+
+    const std::string key = cfg.id.empty() ? cfg.roms_dir : cfg.id;
+    const auto now = std::chrono::steady_clock::now();
+
+    std::vector<std::string> cached;
+    bool need_spawn = false;
+    {
+        std::lock_guard<std::mutex> lk(m_scan_cache->mtx);
+        auto& entry = m_scan_cache->entries[key];
+        if (entry.roms_dir != cfg.roms_dir || entry.rom_extensions != cfg.rom_extensions) {
+            entry.roms_dir = cfg.roms_dir;
+            entry.rom_extensions = cfg.rom_extensions;
+            entry.files.clear();
+            entry.last_scan = {};
+        }
+        const bool expired = (entry.last_scan.time_since_epoch().count() == 0) ||
+                             (std::chrono::duration_cast<std::chrono::seconds>(now - entry.last_scan).count() >= 5);
+        if (expired && !entry.scanning) {
+            entry.scanning = true;
+            need_spawn = true;
+        }
+        cached = entry.files;
+    }
+
+    if (need_spawn) {
+        auto cache = m_scan_cache;
+        const std::string dir_str = cfg.roms_dir;
+        const std::string exts_str = cfg.rom_extensions;
+        std::thread([cache, key, dir_str, exts_str]() {
+            auto scanned = scan_roms_sync(dir_str, exts_str);
+            std::lock_guard<std::mutex> lk(cache->mtx);
+            auto& entry = cache->entries[key];
+            if (entry.roms_dir == dir_str && entry.rom_extensions == exts_str) {
+                entry.files = std::move(scanned);
+                entry.last_scan = std::chrono::steady_clock::now();
+            }
+            entry.scanning = false;
+        }).detach();
+    }
+
+    return cached;
 }
 
 bool EmulatorRegistry::launch_offline(const EmulatorConfig& cfg, const std::string& rom_path, std::string& out_error) const {

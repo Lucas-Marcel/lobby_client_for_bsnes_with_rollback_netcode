@@ -402,7 +402,10 @@ void render_lobby_dashboard(
     static int last_rompack_rev = -1;
     static std::vector<std::string> cached_bsnes_roms;
     const int cur_frame = ImGui::GetFrameCount();
-    if (cur_frame - last_rom_scan_frame > 180 || last_rompack_rev != state.rompack_sync_rev) {
+    if (last_rompack_rev != state.rompack_sync_rev) {
+        registry.invalidate_rom_cache("bsnes");
+    }
+    if (cur_frame - last_rom_scan_frame > 30 || last_rompack_rev != state.rompack_sync_rev) {
         if (const auto* bsnes_cfg = registry.find_by_id("bsnes")) {
             cached_bsnes_roms = registry.scan_roms(*bsnes_cfg);
         } else {
