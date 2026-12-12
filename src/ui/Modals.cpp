@@ -66,6 +66,9 @@ struct BsnesAvSettings {
     int latency = 32;
     bool audio_blocking = true;
     bool audio_dynamic = false;
+
+    // Online
+    int netplay_runahead = 0; // 0..3 frames (GekkoNet run-ahead, local only)
 };
 
 constexpr const char* kOutputs[] = { "Center", "Scale", "Stretch" };
@@ -163,6 +166,8 @@ void load_bsnes_av_settings(const core::EmulatorRegistry& registry, BsnesAvSetti
             }
             else if (key == "Blocking") out.audio_blocking = as_bool(true);
             else if (key == "Dynamic") out.audio_dynamic = as_bool(false);
+        } else if (section == "Netplay") {
+            if (key == "RunAhead") out.netplay_runahead = std::clamp(as_int(0), 0, 3);
         }
     }
 }
@@ -307,6 +312,8 @@ void save_bsnes_av_settings(const core::EmulatorRegistry& registry, const BsnesA
     set_bml("Audio", "Blocking", bstr(s.audio_blocking));
     set_bml("Audio", "Dynamic", bstr(s.audio_dynamic));
 
+    set_bml("Netplay", "RunAhead", std::to_string(std::clamp(s.netplay_runahead, 0, 3)));
+
     write_bml_lines(path, lines);
 }
 
@@ -380,6 +387,30 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
                 ImGui::Checkbox(tr(lang, "Synchronize Audio", "Sincronizar Áudio", "Sincronizar Audio"), &av.audio_blocking);
                 ImGui::SameLine(285.0f);
                 ImGui::Checkbox(tr(lang, "Dynamic Rate Control", "Controle Dinâmico de Taxa", "Control Dinámico de Tasa"), &av.audio_dynamic);
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem(tr(lang, "Online##Tab", "Online##Tab", "Online##Tab"))) {
+                ImGui::Spacing();
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "ONLINE SETTINGS", "CONFIGURAÇÕES ONLINE", "AJUSTES EN LÍNEA"));
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                ImGui::SliderInt(tr(lang, "Online Run-Ahead (frames)", "Run-Ahead Online (quadros)", "Run-Ahead en Línea (cuadros)"),
+                                 &av.netplay_runahead, 0, 3);
+                ImGui::Spacing();
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(theme.sub, "%s", tr(lang,
+                    "Experimental. Shows the game N frames ahead to hide input delay. Only affects your screen, "
+                    "never the opponent or sync. Uses more CPU; set 0 to disable. Best value is usually equal to "
+                    "the match delay.",
+                    "Experimental. Mostra o jogo N quadros à frente para esconder o atraso de entrada. Afeta apenas "
+                    "a sua tela, nunca o oponente ou a sincronia. Usa mais CPU; use 0 para desativar. O melhor valor "
+                    "costuma ser igual ao delay da partida.",
+                    "Experimental. Muestra el juego N cuadros adelante para ocultar el retraso de entrada. Solo afecta "
+                    "tu pantalla, nunca al oponente ni la sincronía. Usa más CPU; usa 0 para desactivar. El mejor "
+                    "valor suele ser igual al delay de la partida."));
+                ImGui::PopTextWrapPos();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

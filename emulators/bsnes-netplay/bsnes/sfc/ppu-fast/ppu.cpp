@@ -81,7 +81,10 @@ auto PPU::step(uint clocks) -> void {
 auto PPU::main() -> void {
   scanline();
 
-  if(system.frameCounter == 0 && !system.runAhead) {
+  //line caching also drives emulated state (mosaic counter, sprite range/time
+  //overflow via Line::flush), so it must run even when output is discarded;
+  //otherwise run-ahead frames would diverge from normal frames (netplay desync).
+  if(system.frameCounter == 0) {
     uint y = vcounter();
     if(y >= 1 && y <= 239) {
       step(renderCycle());

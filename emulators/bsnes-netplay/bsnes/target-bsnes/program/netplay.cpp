@@ -105,6 +105,13 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
         }
         gekko_set_local_delay(netplay.session, local, delay);
 
+        // Online run-ahead (local only, never changes the synced game state)
+        const uint runAheadFrames = min(settings.emulator.netplayRunAhead.frames, 3u);
+        if(runAheadFrames > 0) {
+            gekko_set_runahead(netplay.session, (unsigned char)runAheadFrames);
+            netplayReport({"run-ahead: ", runAheadFrames, " frame(s)"});
+        }
+
         // add spectators
         for(int i = 0; i < spectators.size(); i++) {
             auto peer = Netplay::Peer();
@@ -341,13 +348,28 @@ auto Program::netplayRun() -> bool {
 
     count = 0;
     auto updates = gekko_update_session(netplay.session, &count);
+    // GekkoNet run-ahead: after the real frame it saves a scratch state, simulates
+    // N speculative frames (only the last one is shown/heard) and reloads that state
+    // at the start of the next update. Speculative frames must never feed the
+    // spectator stream, the desync cache, or the rollback stats.
+    bool inRunahead = false;
     for (int i = 0; i < count; i++) {
         auto ev = updates[i];
         auto serial = serializer();
+        auto* next = (i + 1 < count) ? updates[i + 1] : nullptr;
 
         switch (ev->type) {
         case GekkoSaveEvent:
             serial = emulator->serialize(0);
+            if(next && next->type == GekkoAdvanceEvent && !next->data.adv.rolling_back
+            && next->data.adv.frame == ev->data.save.frame) {
+                // run-ahead scratch save (a normal save is followed by the next frame)
+                inRunahead = true;
+                *ev->data.save.checksum = 0;
+                *ev->data.save.state_len = serial.size();
+                memcpy(ev->data.save.state, serial.data(), serial.size());
+                break;
+            }
             *ev->data.save.checksum = netplay.detectDesyncs ? netplayStateChecksum(serial.data(), serial.size()) : 0;
             *ev->data.save.state_len = serial.size();
             memcpy(ev->data.save.state, serial.data(), serial.size());
@@ -356,14 +378,23 @@ auto Program::netplayRun() -> bool {
         case GekkoLoadEvent:
             serial = serializer(ev->data.load.state, ev->data.load.state_len);
             emulator->unserialize(serial);
+            if(next && next->type == GekkoAdvanceEvent && !next->data.adv.rolling_back) {
+                // run-ahead rewind back to the real frame: not a rollback
+                break;
+            }
             program.mute |= Mute::Always;
             emulator->setRollback(true);
             netplay.stats.resimCount++;
             break;
-        case GekkoAdvanceEvent:
+        case GekkoAdvanceEvent: {
+            const bool speculative = inRunahead && !ev->data.adv.rolling_back;
+            // hide the real frame and all but the last speculative frame
+            emulator->setRunAhead(!ev->data.adv.rolling_back && ev->data.adv.running_ahead);
             if (!ev->data.adv.rolling_back) {
                 emulator->setRollback(false);
                 program.mute &= ~Mute::Always;
+            }
+            if (!ev->data.adv.rolling_back && !speculative) {
                 if(netplay.stats.resimCount > 0) {
                     netplay.stats.rollbackFrames = netplay.stats.resimCount;
                     netplay.stats.resimCount = 0;
@@ -373,7 +404,7 @@ auto Program::netplayRun() -> bool {
             }
             memcpy(netplay.inputs.data(), ev->data.adv.inputs, sizeof(Netplay::Buttons) * netplay.config.num_players);
 #ifdef _WIN32
-            if(netplayLocalPlayer == 0 && !netplay.spectating && netplayServerHost) {
+            if(netplayLocalPlayer == 0 && !netplay.spectating && netplayServerHost && !speculative) {
                 extern auto spectateHostBeforeRun(uint32_t frame, uint16_t b1, uint16_t b2, bool rollingBack) -> void;
                 const uint16_t b1 = (uint16_t)netplay.inputs[0].u.value;
                 const uint16_t b2 = (netplay.config.num_players > 1) ? (uint16_t)netplay.inputs[1].u.value : 0;
@@ -389,14 +420,16 @@ auto Program::netplayRun() -> bool {
             }
             if(resetTriggered) {
                 emulator->reset();
-                if(!ev->data.adv.rolling_back) {
+                if(!ev->data.adv.rolling_back && !speculative) {
                     showMessage("Game Reset (Netplay Sync)");
                 }
             }
             emulator->run();
             break;
         }
+        }
     }
+    emulator->setRunAhead(false);
     return true;
 }
 auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {

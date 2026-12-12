@@ -102,6 +102,9 @@ struct Settings : Markup::Node {
     struct RunAhead {
       uint frames = 0;
     } runAhead;
+    struct NetplayRunAhead {
+      uint frames = 0;  //online run-ahead (GekkoNet), 0..3
+    } netplayRunAhead;
     struct Hack {
       bool hotfixes = true;
       string entropy = "Low";
