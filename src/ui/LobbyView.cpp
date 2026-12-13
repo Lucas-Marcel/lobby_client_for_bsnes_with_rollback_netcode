@@ -1316,7 +1316,7 @@ void render_lobby_dashboard(
                         state.match_room.runahead_frames = std::clamp(state.match_room.runahead_frames, 0, max_ra);
                         const float ra_base_y = ImGui::GetCursorPosY() + std::round(2.0f * ui_scale);
                         ImGui::SetCursorPosY(ra_base_y + y_off);
-                        ImGui::TextColored(theme.sub, "RA:");
+                        ImGui::TextColored(theme.sub, "Run-ahead:");
                         ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
                         ImGui::SetCursorPosY(ra_base_y);
 

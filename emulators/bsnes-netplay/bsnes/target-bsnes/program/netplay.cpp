@@ -961,12 +961,15 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
     const uint32_t discreteCol = 0x88A7F3D0u; // ~53% opacity (matches players HUD)
 
     if(netplay.stats.hudMode == 0) {
-        const string compactNet = {netplay.stats.strMode, " ", netplay.stats.strPing};
-        const string* rows[2] = {
+        const string fullPing = {"Ping:", netplay.stats.strPing};
+        const string* rows[5] = {
             &netplay.stats.strPerf,
-            &compactNet
+            &netplay.stats.strMode,
+            &fullPing,
+            &netplay.stats.strDelay,
+            &netplay.stats.strRa
         };
-        for(uint i = 0; i < 2; ++i) {
+        for(uint i = 0; i < 5; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
