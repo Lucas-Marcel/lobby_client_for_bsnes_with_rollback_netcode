@@ -706,10 +706,21 @@ class RollbackLobbyServer:
             await self.broadcast_player_list(session.room)
 
         elif mtype == "HOST_JOIN":
-            if session.status != "AVAILABLE" or session.room_partner_id or session.hosting_game:
+            if session.status == "PLAYING" or session.room_partner_id or session.hosting_game:
+                await session.send({
+                    "type": "CHAT",
+                    "sender": "SYSTEM",
+                    "text": "Cannot join host room while you are already in a room or match.",
+                })
                 return
             host = self.clients.get(str(msg.get("host_id", "")))
             if not host or not host.hosting_game or host.status == "PLAYING" or host.room_partner_id:
+                await session.send({
+                    "type": "CHAT",
+                    "sender": "SYSTEM",
+                    "text": "Could not join host room (room is no longer available).",
+                })
+                await self.broadcast_open_hosts(session.room)
                 return
             host.status = "AWAY"
             session.status = "AWAY"

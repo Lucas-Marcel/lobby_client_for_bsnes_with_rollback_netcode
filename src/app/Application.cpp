@@ -672,8 +672,8 @@ void Application::render() {
             m_lobby.match_room.chat_messages.push_back({
                 current_hhmm(), "SYSTEM", "Joined " + host.host_name + "'s room (Preview Mode).", true
             });
+            push_system_chat("Joined " + host.host_name + "'s room (" + host.game + ").");
         }
-        push_system_chat("Joined " + host.host_name + "'s room (" + host.game + ").");
     };
     lobby_cb.on_send_room_chat = [this](const std::string& msg) {
         if (m_lobby_client.is_connected()) {
