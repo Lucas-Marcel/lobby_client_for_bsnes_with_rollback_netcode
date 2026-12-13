@@ -87,6 +87,7 @@ struct ChallengeDraft {
     int format_idx = 0;   // 0: FT2, 1: FT3
     int mode_idx = 0;     // 0: P2P, 1: RELAY
     int delay_frames = 0; // 0..7
+    int runahead_frames = 0; // 0..min(delay_frames, 3)
     std::string rom_hash;
 };
 
@@ -109,6 +110,7 @@ struct IncomingChallenge {
     int format_num = 2;
     std::string mode = "P2P";
     int delay_frames = 0;
+    int runahead_frames = 0; // 0..min(delay_frames, 3)
     std::string rom_hash;
 };
 
@@ -146,6 +148,7 @@ struct MatchRoomState {
     std::string game;
     std::string mode = "P2P";
     int delay_frames = 0;
+    int runahead_frames = 0; // 0..min(delay_frames, 3)
     std::vector<ChatMessage> chat_messages;
     char chat_input[256] = {};
     bool scroll_to_bottom = false;

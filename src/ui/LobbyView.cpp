@@ -1274,6 +1274,8 @@ void render_lobby_dashboard(
                         ImGui::PushID("##RoomDelayStep");
                         if (ImGui::InvisibleButton("##dec", ImVec2(btn_w, sh)) && state.match_room.delay_frames > 0) {
                             state.match_room.delay_frames--;
+                            const int max_ra = std::clamp(state.match_room.delay_frames, 0, 3);
+                            state.match_room.runahead_frames = std::clamp(state.match_room.runahead_frames, 0, max_ra);
                             if (callbacks.on_room_delay_changed) callbacks.on_room_delay_changed(state.match_room.delay_frames);
                         }
                         const bool dec_hov = ImGui::IsItemHovered();
@@ -1306,6 +1308,62 @@ void render_lobby_dashboard(
                     } else {
                         ImGui::SetCursorPosY(base_y + y_off);
                         ImGui::TextColored(theme.text, "%df", mr.delay_frames);
+                    }
+
+                    // Local Online Run-Ahead stepper (0..min(delay_frames, 3))
+                    {
+                        const int max_ra = std::clamp(state.match_room.delay_frames, 0, 3);
+                        state.match_room.runahead_frames = std::clamp(state.match_room.runahead_frames, 0, max_ra);
+                        const float ra_base_y = ImGui::GetCursorPosY() + std::round(2.0f * ui_scale);
+                        ImGui::SetCursorPosY(ra_base_y + y_off);
+                        ImGui::TextColored(theme.sub, "RA:");
+                        ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
+                        ImGui::SetCursorPosY(ra_base_y);
+
+                        ImDrawList* rdl = ImGui::GetWindowDrawList();
+                        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+                        const float sw = std::round(76.0f * ui_scale);
+                        const float btn_w = std::floor(sw * 0.28f);
+                        if (max_ra == 0) ImGui::BeginDisabled();
+                        rdl->AddRectFilled(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.panel_bg), 8.0f);
+                        rdl->AddRect(sp0, ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.border), 8.0f);
+
+                        ImGui::PushID("##RoomRaStep");
+                        if (ImGui::InvisibleButton("##dec", ImVec2(btn_w, sh)) && state.match_room.runahead_frames > 0) {
+                            state.match_room.runahead_frames--;
+                        }
+                        const bool dec_hov = (max_ra > 0) && ImGui::IsItemHovered();
+                        if (dec_hov) {
+                            rdl->AddRectFilled(sp0, ImVec2(sp0.x + btn_w, sp0.y + sh), to_imu32(theme.hover_bg), 8.0f);
+                        }
+                        const ImVec2 lts = ImGui::CalcTextSize("<");
+                        rdl->AddText(ImVec2(sp0.x + (btn_w - lts.x) * 0.5f, sp0.y + (sh - lts.y) * 0.5f - 1.0f),
+                            dec_hov ? to_imu32(theme.text) : to_imu32(theme.sub), "<");
+
+                        char ra_buf[16];
+                        std::snprintf(ra_buf, sizeof(ra_buf), "%df", state.match_room.runahead_frames);
+                        const ImVec2 vts = ImGui::CalcTextSize(ra_buf);
+                        rdl->AddText(ImVec2(sp0.x + (sw - vts.x) * 0.5f, sp0.y + (sh - vts.y) * 0.5f - 1.0f),
+                            (max_ra == 0) ? to_imu32(theme.muted) : to_imu32(theme.text), ra_buf);
+
+                        ImGui::SameLine(0.0f, sw - btn_w * 2.0f);
+                        if (ImGui::InvisibleButton("##inc", ImVec2(btn_w, sh)) && state.match_room.runahead_frames < max_ra) {
+                            state.match_room.runahead_frames++;
+                        }
+                        const bool inc_hov = (max_ra > 0) && ImGui::IsItemHovered();
+                        if (inc_hov) {
+                            rdl->AddRectFilled(ImVec2(sp0.x + sw - btn_w, sp0.y), ImVec2(sp0.x + sw, sp0.y + sh), to_imu32(theme.hover_bg), 8.0f);
+                        }
+                        const ImVec2 rts = ImGui::CalcTextSize(">");
+                        rdl->AddText(ImVec2(sp0.x + sw - btn_w + (btn_w - rts.x) * 0.5f, sp0.y + (sh - rts.y) * 0.5f - 1.0f),
+                            inc_hov ? to_imu32(theme.text) : to_imu32(theme.sub), ">");
+                        ImGui::PopID();
+                        if (max_ra == 0) {
+                            ImGui::EndDisabled();
+                            ImGui::SameLine(0.0f, std::round(6.0f * ui_scale));
+                            ImGui::SetCursorPosY(ra_base_y + y_off);
+                            ImGui::TextColored(theme.muted, "%s", tr(lang, "(Delay > 0)", "(Atraso > 0)", "(Retraso > 0)"));
+                        }
                     }
                 }
 

@@ -380,6 +380,10 @@ bool EmulatorRegistry::launch_netplay(
         if (params.format > 0) args += " --netplay-format=" + std::to_string(params.format);
         if (!params.mode.empty()) args += " --netplay-mode=" + params.mode;
         if (!params.server_host.empty()) args += " --netplay-server=" + params.server_host;
+        if (params.runahead_frames >= 0) {
+            const int max_ra = std::clamp(params.delay_frames, 0, 3);
+            args += " --netplay-runahead=" + std::to_string(std::clamp(params.runahead_frames, 0, max_ra));
+        }
     }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }

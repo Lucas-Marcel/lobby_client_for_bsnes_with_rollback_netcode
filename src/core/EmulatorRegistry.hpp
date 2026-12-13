@@ -29,6 +29,7 @@ struct NetplayLaunchParams {
     int local_port = 7000;
     int remote_port = 7001;
     int delay_frames = 2;
+    int runahead_frames = -1; // -1 = settings.bml, >=0 = explicit 0..3 override
     int format = 0;
     std::string mode;
     std::string server_host;

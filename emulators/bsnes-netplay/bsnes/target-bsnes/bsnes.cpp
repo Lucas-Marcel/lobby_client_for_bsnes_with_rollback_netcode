@@ -51,6 +51,8 @@ auto nall::main(Arguments arguments) -> void {
       program.netplayPeers.append(argument.trimLeft("--netplay-peer=", 1L));
     } else if(argument.beginsWith("--netplay-delay=")) {
       program.netplayDelay = argument.trimLeft("--netplay-delay=", 1L).natural();
+    } else if(argument.beginsWith("--netplay-runahead=")) {
+      program.netplayRunAhead = (int8)min(argument.trimLeft("--netplay-runahead=", 1L).natural(), 3u);
     } else if(argument.beginsWith("--netplay-rollback=")) {
       program.netplayRollback = argument.trimLeft("--netplay-rollback=", 1L).natural();
     } else if(argument.beginsWith("--netplay-p1=")) {

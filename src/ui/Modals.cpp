@@ -576,8 +576,33 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
             input_text_string("##ChallengeGame", state.challenge_draft.game_name, 256);
 
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, "%s", tr(lang, "INPUT DELAY (FRAMES)", "ATRASO DE ENTRADA (FRAMES)", "RETRASO DE ENTRADA (FRAMES)"));
-            stepper_box("##chal_delay_step", state.challenge_draft.delay_frames, 0, 7, theme);
+            {
+                const float col_w = (ImGui::GetContentRegionAvail().x - 12.0f) * 0.5f;
+                ImGui::BeginGroup();
+                ImGui::TextColored(theme.sub, "%s", tr(lang, "INPUT DELAY (FRAMES)", "ATRASO DE ENTRADA (FRAMES)", "RETRASO DE ENTRADA (FRAMES)"));
+                stepper_box("##chal_delay_step", state.challenge_draft.delay_frames, 0, 7, theme);
+                ImGui::EndGroup();
+
+                const int max_ra = std::clamp(state.challenge_draft.delay_frames, 0, 3);
+                state.challenge_draft.runahead_frames = std::clamp(state.challenge_draft.runahead_frames, 0, max_ra);
+
+                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::BeginGroup();
+                ImGui::TextColored(theme.sub, "%s", tr(lang, "RUN-AHEAD (MAX 3)", "RUN-AHEAD (MÁX 3)", "RUN-AHEAD (MÁX 3)"));
+                if (max_ra == 0) ImGui::BeginDisabled();
+                stepper_box("##chal_ra_step", state.challenge_draft.runahead_frames, 0, max_ra, theme);
+                if (max_ra == 0) {
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", tr(lang,
+                            "Requires Input Delay > 0.",
+                            "Requer Atraso de Entrada > 0.",
+                            "Requiere Retraso de Entrada > 0."));
+                    }
+                }
+                ImGui::EndGroup();
+                (void)col_w;
+            }
 
             ImGui::Spacing();
             ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION MODE", "MODO DE CONEXÃO", "MODO DE CONEXIÓN"));
@@ -726,6 +751,13 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
 
             ImGui::TextColored(theme.sub, "%s", tr(lang, "DELAY", "ATRASO", "RETRASO"));
             ImGui::TextColored(theme.text, "%d %s", inc.delay_frames, inc.delay_frames == 1 ? "frame" : "frames");
+            const int max_inc_ra = std::clamp(inc.delay_frames, 0, 3);
+            state.incoming_challenge.runahead_frames = std::clamp(state.incoming_challenge.runahead_frames, 0, max_inc_ra);
+            ImGui::Spacing();
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "RUN-AHEAD", "RUN-AHEAD", "RUN-AHEAD"));
+            if (max_inc_ra == 0) ImGui::BeginDisabled();
+            stepper_box("##inc_ra_step", state.incoming_challenge.runahead_frames, 0, max_inc_ra, theme);
+            if (max_inc_ra == 0) ImGui::EndDisabled();
             ImGui::NextColumn();
 
             ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION", "CONEXÃO", "CONEXIÓN"));

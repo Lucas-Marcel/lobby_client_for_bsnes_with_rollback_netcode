@@ -167,7 +167,8 @@ struct Program : Lock, Emulator::Platform {
       uint resimCount = 0;
       uint rollbackFrames = 0;
       uint64 lastHudMs = 0;
-      uint8 hudMode = 0; // 0 = compact (discrete), 1 = detailed
+      uint8 hudMode = 1; // 0 = compact (discrete), 1 = detailed
+      uint8 activeRunAhead = 0;
       bool showStatsHud = true;
       bool showPlayersHud = true;
       string strPerf;
@@ -176,6 +177,7 @@ struct Program : Lock, Emulator::Platform {
       string strPing;
       string strJitter;
       string strDelay;
+      string strRa;
       string strRb;
     } stats;
     GekkoConfig config = {};
@@ -331,6 +333,7 @@ public:
   uint8 netplayLocalPlayer = 0;
   uint8 netplayRollback = 8;
   uint8 netplayDelay = 0;
+  int8 netplayRunAhead = -1; // -1 = use settings.bml, >=0 = CLI override
   string netplayP1Name = "PLAYER 1";
   string netplayP2Name = "PLAYER 2";
   uint netplayFormat = 0;

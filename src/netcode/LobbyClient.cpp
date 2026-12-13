@@ -446,6 +446,8 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         state.match_room.game = msg.value("game", state.match_room.game);
         state.match_room.mode = msg.value("mode", "P2P");
         state.match_room.delay_frames = msg.value("delay", 0);
+        state.match_room.runahead_frames = std::clamp(
+            state.match_room.runahead_frames, 0, std::clamp(state.match_room.delay_frames, 0, 3));
         state.match_room.is_host = (state.match_room.host_name == m_self_name);
         state.match_room.chat_messages.push_back({
             hhmm_now(), "SYSTEM", state.match_room.guest_name + " joined the room!", true
@@ -460,6 +462,8 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         }
     } else if (type == "ROOM_DELAY") {
         state.match_room.delay_frames = msg.value("delay", state.match_room.delay_frames);
+        state.match_room.runahead_frames = std::clamp(
+            state.match_room.runahead_frames, 0, std::clamp(state.match_room.delay_frames, 0, 3));
     } else if (type == "ROOM_MODE") {
         state.match_room.mode = msg.value("mode", state.match_room.mode);
     } else if (type == "ROOM_CLOSED") {

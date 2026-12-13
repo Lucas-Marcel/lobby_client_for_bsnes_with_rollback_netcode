@@ -48,6 +48,7 @@ private:
     uintptr_t m_chat_bridge_sock = ~static_cast<uintptr_t>(0);
     int m_chat_bsnes_port = 7020;
     bool m_opponent_already_disconnected = false;
+    int m_pending_runahead = -1;
 
     SDL_Window* m_window = nullptr;
     SDL_Renderer* m_renderer = nullptr;

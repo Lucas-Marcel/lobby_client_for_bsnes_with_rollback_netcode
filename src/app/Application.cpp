@@ -423,6 +423,10 @@ bool Application::init(const std::string& title, int width, int height) {
         params.local_port = info.local_port;
         params.remote_port = info.remote_port;
         params.delay_frames = info.delay;
+        const int max_ra = std::clamp(info.delay, 0, 3);
+        const int chosen_ra = m_lobby.match_room.active ? m_lobby.match_room.runahead_frames : m_pending_runahead;
+        params.runahead_frames = (chosen_ra >= 0) ? std::clamp(chosen_ra, 0, max_ra) : -1;
+        m_pending_runahead = -1;
         params.format = info.format;
         params.mode = info.mode;
         params.server_host = m_lobby.profile.server_host;
@@ -778,6 +782,7 @@ void Application::render() {
     };
     modal_cb.on_send_challenge = [this, ensure_up_to_date](const ui::ChallengeDraft& draft) {
         if (!ensure_up_to_date()) return;
+        m_pending_runahead = std::clamp(draft.runahead_frames, 0, std::clamp(draft.delay_frames, 0, 3));
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_challenge(draft);
         }
@@ -796,6 +801,7 @@ void Application::render() {
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_challenge_response(inc, true);
         }
+        m_pending_runahead = std::clamp(inc.runahead_frames, 0, std::clamp(inc.delay_frames, 0, 3));
         push_system_chat("Accepted challenge from " + inc.challenger_name + " (" + inc.emulator + " - " + inc.game + ").");
     };
     modal_cb.on_decline_challenge = [this]() {

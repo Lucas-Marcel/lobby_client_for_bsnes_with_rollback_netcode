@@ -106,7 +106,11 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
         gekko_set_local_delay(netplay.session, local, delay);
 
         // Online run-ahead (local only, never changes the synced game state)
-        const uint runAheadFrames = min(settings.emulator.netplayRunAhead.frames, 3u);
+        // Only allowed when delay > 0, capped at min(delay, 3).
+        const uint maxRa = min((uint)max(0, delay), 3u);
+        const uint rawRa = (netplayRunAhead >= 0) ? (uint)netplayRunAhead : settings.emulator.netplayRunAhead.frames;
+        const uint runAheadFrames = min(rawRa, maxRa);
+        netplay.stats.activeRunAhead = (uint8)runAheadFrames;
         if(runAheadFrames > 0) {
             gekko_set_runahead(netplay.session, (unsigned char)runAheadFrames);
             netplayReport({"run-ahead: ", runAheadFrames, " frame(s)"});
@@ -942,6 +946,8 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         netplay.stats.strJitter = buf;
         snprintf(buf, sizeof(buf), "D:%u", (uint)netplayDelay);
         netplay.stats.strDelay = buf;
+        snprintf(buf, sizeof(buf), "RA:%u", (uint)netplay.stats.activeRunAhead);
+        netplay.stats.strRa = buf;
         snprintf(buf, sizeof(buf), "RB:%u", netplay.stats.rollbackFrames);
         netplay.stats.strRb = buf;
         netplay.stats.lastHudMs = nowMs;
@@ -968,15 +974,16 @@ auto Program::netplayDrawStats(uint32_t* output, uint pitchBytes, uint width, ui
         }
     } else {
         const string fullPing = {"Ping:", netplay.stats.strPing};
-        const string* rows[6] = {
+        const string* rows[7] = {
             &netplay.stats.strPerf,
             &netplay.stats.strMode,
             &fullPing,
             &netplay.stats.strJitter,
             &netplay.stats.strDelay,
+            &netplay.stats.strRa,
             &netplay.stats.strRb
         };
-        for(uint i = 0; i < 6; ++i) {
+        for(uint i = 0; i < 7; ++i) {
             const uint w = (uint)rows[i]->size() * charW;
             const uint x = (width > w + padX) ? (width - w - padX) : 0;
             const uint y = topPad + i * lineH;
