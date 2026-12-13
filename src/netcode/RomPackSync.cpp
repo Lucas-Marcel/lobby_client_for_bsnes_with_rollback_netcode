@@ -130,7 +130,7 @@ bool https_get_string(const std::wstring& host, const std::wstring& path, std::s
     return ok;
 }
 
-bool download_file_urlmon(const std::string& url, const std::string& dst_path) {
+bool download_file_urlmon(const std::string& url, const std::string& dst_path, const std::atomic<bool>* abort_flag = nullptr) {
     using PFN_URLDownloadToFileA = HRESULT(WINAPI*)(void*, LPCSTR, LPCSTR, DWORD, void*);
     HMODULE hUrlmon = LoadLibraryA("urlmon.dll");
     if (!hUrlmon) return false;
@@ -138,11 +138,23 @@ bool download_file_urlmon(const std::string& url, const std::string& dst_path) {
         reinterpret_cast<void*>(GetProcAddress(hUrlmon, "URLDownloadToFileA")));
     bool ok = false;
     if (pDownload) {
-        // BINDF_GETNEWESTVERSION = 0x10 via URLDownloadToFileA; WinINet uses cache unless cleared or fresh.
-        ok = SUCCEEDED(pDownload(nullptr, url.c_str(), dst_path.c_str(), 0, nullptr));
+        std::error_code ec;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (abort_flag && abort_flag->load()) break;
+            if (attempt > 0) {
+                Sleep(attempt == 1 ? 800 : 1600);
+                if (abort_flag && abort_flag->load()) break;
+            }
+            fs::remove(dst_path, ec);
+            if (SUCCEEDED(pDownload(nullptr, url.c_str(), dst_path.c_str(), 0, nullptr)) &&
+                fs::exists(dst_path, ec) && fs::file_size(dst_path, ec) > 0) {
+                ok = true;
+                break;
+            }
+        }
     }
     FreeLibrary(hUrlmon);
-    return ok && fs::exists(dst_path) && fs::file_size(dst_path) > 0;
+    return ok;
 }
 
 bool run_hidden_command(const std::string& cmd_line) {
@@ -298,7 +310,16 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
         if (!item_id.empty()) {
             const std::wstring wpath = L"/metadata/" + std::wstring(item_id.begin(), item_id.end()) + L"/files";
             std::string body;
-            if (!https_get_string(L"archive.org", wpath, body, 10000)) {
+            bool meta_ok = false;
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                if (m_abort.load()) return;
+                if (attempt > 0) Sleep(attempt == 1 ? 800 : 1600);
+                if (https_get_string(L"archive.org", wpath, body, 10000)) {
+                    meta_ok = true;
+                    break;
+                }
+            }
+            if (!meta_ok) {
                 finish(RomPackState::Error, false, "Could not reach ROM pack server.", force);
                 return;
             }
@@ -373,7 +394,7 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
 
             if (!e.is_zip) {
                 const fs::path dst = fs::path(roms_dir) / fs::path(e.name).filename();
-                if (download_file_urlmon(e.url, dst.string())) {
+                if (download_file_urlmon(e.url, dst.string(), &m_abort)) {
                     ++installed_roms;
                     m_downloaded_count.store(installed_roms);
                 }
@@ -385,7 +406,7 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
             fs::remove(tmp_zip, ec);
             fs::remove_all(tmp_ext, ec);
 
-            if (!download_file_urlmon(e.url, tmp_zip.string())) {
+            if (!download_file_urlmon(e.url, tmp_zip.string(), &m_abort)) {
                 fs::remove(tmp_zip, ec);
                 finish(RomPackState::Error, false, "Failed to download " + e.name + ".", true);
                 return;
