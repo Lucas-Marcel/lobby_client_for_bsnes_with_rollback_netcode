@@ -567,7 +567,20 @@ auto Program::netplayPollChat() -> void {
             netplay.stats.showStatsHud = !netplay.stats.showStatsHud;
             showMessage(netplay.stats.showStatsHud ? "Stats HUD: On" : "Stats HUD: Off");
         }
-        if(tabEdge) {
+        bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        if(tabEdge && shiftDown) {
+            if(!netplay.spectating && netplay.session) {
+                const uint maxRa = min((uint)netplayDelay, 3u);
+                if(maxRa == 0) {
+                    showMessage("Run-ahead unavailable (Delay = 0)");
+                } else {
+                    netplay.stats.activeRunAhead = (uint8)((netplay.stats.activeRunAhead + 1) % (maxRa + 1));
+                    gekko_set_runahead(netplay.session, (unsigned char)netplay.stats.activeRunAhead);
+                    netplay.stats.lastHudMs = 0;
+                    showMessage({"Run-ahead: ", (uint)netplay.stats.activeRunAhead, "f"});
+                }
+            }
+        } else if(tabEdge) {
             netplay.stats.showPlayersHud = !netplay.stats.showPlayersHud;
             showMessage(netplay.stats.showPlayersHud ? "Players HUD: On" : "Players HUD: Off");
         }
