@@ -141,7 +141,7 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
     netplay.chat.messages.append({"HOTKEYS: T=Chat  F1=Reset", hintStartMs, 20000});
     netplay.chat.messages.append({"Alt+Enter=Fullscreen  +/-=Vol", hintStartMs, 20000});
     netplay.chat.messages.append({"Backspace=Stats  Tab=Players", hintStartMs, 20000});
-    netplay.chat.messages.append({"F2=Stats Detail", hintStartMs, 20000});
+    netplay.chat.messages.append({"F2=Stats Detail  Shift+Tab=Run-ahead", hintStartMs, 20000});
 
 #ifdef _WIN32
     if(netplayServerHost) {
@@ -623,9 +623,27 @@ auto Program::netplayPollChat() -> void {
         netplay.chat.input = "";
         return;
     }
+    static uint64 bsHoldStartMs = 0;
+    static uint64 bsLastRepeatMs = 0;
+    const bool bsDown = (GetAsyncKeyState(VK_BACK) & 0x8000) != 0;
+    bool bsRepeat = false;
     if(bsEdge) {
-        if(netplay.chat.input.size() > 0) {
+        bsHoldStartMs = chrono::millisecond();
+        bsLastRepeatMs = bsHoldStartMs;
+    } else if(bsDown) {
+        const uint64 nowMs = chrono::millisecond();
+        if(nowMs - bsHoldStartMs >= 350 && nowMs - bsLastRepeatMs >= 40) {
+            bsRepeat = true;
+            bsLastRepeatMs = nowMs;
+        }
+    } else {
+        bsHoldStartMs = 0;
+    }
+    if(bsEdge || bsRepeat) {
+        while(netplay.chat.input.size() > 0) {
+            uint8_t last = (uint8_t)netplay.chat.input[netplay.chat.input.size() - 1];
             netplay.chat.input.resize(netplay.chat.input.size() - 1);
+            if((last & 0xC0) != 0x80) break;
         }
         return;
     }
@@ -634,14 +652,21 @@ auto Program::netplayPollChat() -> void {
     GetKeyboardState(kbState);
     for(int vk = 0x20; vk <= 0xDF; ++vk) {
         if(vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_BACK) continue;
+        if(vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL) continue;
+        if(vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU) continue;
         const bool pressed = (vk == 'T') ? tEdge : keyPressedEdge(vk);
         if(!pressed) continue;
         if(netplay.chat.input.size() >= 90) break;
-        WORD ch = 0;
-        if(ToAscii((UINT)vk, MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC), kbState, &ch, 0) == 1) {
-            char c = (char)(ch & 0xFF);
-            if(c >= 32 && c < 127) {
-                netplay.chat.input.append(c);
+        wchar_t wbuf[4] = {};
+        const int rc = ToUnicode((UINT)vk, MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC), kbState, wbuf, 4, 0);
+        if(rc > 0) {
+            char u8[16] = {};
+            const int u8len = WideCharToMultiByte(CP_UTF8, 0, wbuf, rc, u8, sizeof(u8) - 1, nullptr, nullptr);
+            for(int ui = 0; ui < u8len; ++ui) {
+                uint8_t b = (uint8_t)u8[ui];
+                if(b >= 32 && b != 127 && netplay.chat.input.size() < 90) {
+                    netplay.chat.input.append((char)b);
+                }
             }
         }
     }
@@ -791,7 +816,58 @@ void osdGlyph3x5(char c, uint8_t rows[5]) {
         case '+': { uint8_t g[5]={0,2,7,2,0}; memcpy(rows,g,5); break; }
         case '=': { uint8_t g[5]={0,7,0,7,0}; memcpy(rows,g,5); break; }
         case '%': { uint8_t g[5]={5,1,2,4,5}; memcpy(rows,g,5); break; }
+        case '"': { uint8_t g[5]={5,5,0,0,0}; memcpy(rows,g,5); break; }
+        case ';': { uint8_t g[5]={0,2,0,2,4}; memcpy(rows,g,5); break; }
+        case '~': { uint8_t g[5]={0,7,0,0,0}; memcpy(rows,g,5); break; }
         default: break;
+    }
+}
+
+uint32_t nextUtf8Codepoint(const string& txt, uint& idx) {
+    uint8_t b0 = (uint8_t)txt[idx++];
+    if(b0 < 0x80) return b0;
+    if((b0 & 0xE0) == 0xC0 && idx < (uint)txt.size()) {
+        uint8_t b1 = (uint8_t)txt[idx];
+        if((b1 & 0xC0) == 0x80) { idx++; return ((uint32_t)(b0 & 0x1F) << 6) | (b1 & 0x3F); }
+    } else if((b0 & 0xF0) == 0xE0 && idx + 1 < (uint)txt.size()) {
+        uint8_t b1 = (uint8_t)txt[idx], b2 = (uint8_t)txt[idx + 1];
+        if((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            idx += 2;
+            return ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(b1 & 0x3F) << 6) | (b2 & 0x3F);
+        }
+    }
+    return '?';
+}
+
+char foldPortugueseCodepoint(uint32_t cp, int& outAccent) {
+    outAccent = 0;
+    if(cp < 128) return (char)cp;
+    switch(cp) {
+        case 0x00C1: case 0x00E1: outAccent = 1; return 'A'; // Á á
+        case 0x00C0: case 0x00E0: outAccent = 2; return 'A'; // À à
+        case 0x00C2: case 0x00E2: outAccent = 3; return 'A'; // Â â
+        case 0x00C3: case 0x00E3: outAccent = 4; return 'A'; // Ã ã
+        case 0x00C4: case 0x00E4: outAccent = 4; return 'A'; // Ä ä
+        case 0x00C9: case 0x00E9: outAccent = 1; return 'E'; // É é
+        case 0x00C8: case 0x00E8: outAccent = 2; return 'E'; // È è
+        case 0x00CA: case 0x00EA: outAccent = 3; return 'E'; // Ê ê
+        case 0x00CB: case 0x00EB: outAccent = 4; return 'E'; // Ë ë
+        case 0x00CD: case 0x00ED: outAccent = 1; return 'I'; // Í í
+        case 0x00CC: case 0x00EC: outAccent = 2; return 'I'; // Ì ì
+        case 0x00CE: case 0x00EE: outAccent = 3; return 'I'; // Î î
+        case 0x00CF: case 0x00EF: outAccent = 4; return 'I'; // Ï ï
+        case 0x00D3: case 0x00F3: outAccent = 1; return 'O'; // Ó ó
+        case 0x00D2: case 0x00F2: outAccent = 2; return 'O'; // Ò ò
+        case 0x00D4: case 0x00F4: outAccent = 3; return 'O'; // Ô ô
+        case 0x00D5: case 0x00F5: outAccent = 4; return 'O'; // Õ õ
+        case 0x00D6: case 0x00F6: outAccent = 4; return 'O'; // Ö ö
+        case 0x00DA: case 0x00FA: outAccent = 1; return 'U'; // Ú ú
+        case 0x00D9: case 0x00F9: outAccent = 2; return 'U'; // Ù ù
+        case 0x00DB: case 0x00FB: outAccent = 3; return 'U'; // Û û
+        case 0x00DC: case 0x00FC: outAccent = 4; return 'U'; // Ü ü
+        case 0x00C7: case 0x00E7: outAccent = 5; return 'C'; // Ç ç
+        case 0x00D1: case 0x00F1: outAccent = 4; return 'N'; // Ñ ñ
+        default: return '?';
     }
 }
 
@@ -801,42 +877,51 @@ void osdDrawText3x5(
 ) {
     const uint charW = 4;
     const uint32_t alpha = (col >> 24) & 0xFFu;
-    for(uint ci = 0; ci < (uint)txt.size(); ++ci) {
-        const uint lx = x0 + ci * charW;
-        if(lx + 3 >= width) break;
-        uint8_t rows[5];
-        osdGlyph3x5(txt[ci], rows);
-        for(uint ry = 0; ry < 5; ++ry) {
-            const uint py = y0 + ry;
-            if(py >= height) continue;
-            uint32_t* prow = output + py * stride;
-            for(uint rx = 0; rx < 3; ++rx) {
-                if(!(rows[ry] & (4 >> rx))) continue;
-                const uint px = lx + rx;
-                if(px >= width) continue;
-                if(shadow && px + 1 < width && py + 1 < height) {
-                    if(alpha >= 255) {
-                        output[(py + 1) * stride + (px + 1)] = 0xFF000000u;
-                    } else {
-                        uint32_t sp = output[(py + 1) * stride + (px + 1)];
-                        uint32_t sr = ((sp >> 16) & 255) >> 1;
-                        uint32_t sg = ((sp >>  8) & 255) >> 1;
-                        uint32_t sb = ((sp >>  0) & 255) >> 1;
-                        output[(py + 1) * stride + (px + 1)] = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
-                    }
-                }
-                if(alpha >= 255) {
-                    prow[px] = col;
-                } else {
-                    const uint32_t bg = prow[px];
-                    const uint32_t inv = 255u - alpha;
-                    const uint32_t r = (((col >> 16) & 255u) * alpha + ((bg >> 16) & 255u) * inv) / 255u;
-                    const uint32_t g = (((col >>  8) & 255u) * alpha + ((bg >>  8) & 255u) * inv) / 255u;
-                    const uint32_t b = (((col >>  0) & 255u) * alpha + ((bg >>  0) & 255u) * inv) / 255u;
-                    prow[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
-                }
+    auto putPx = [&](uint px, uint py) {
+        if(px >= width || py >= height) return;
+        if(shadow && px + 1 < width && py + 1 < height) {
+            if(alpha >= 255) {
+                output[(py + 1) * stride + (px + 1)] = 0xFF000000u;
+            } else {
+                uint32_t sp = output[(py + 1) * stride + (px + 1)];
+                uint32_t sr = ((sp >> 16) & 255) >> 1;
+                uint32_t sg = ((sp >>  8) & 255) >> 1;
+                uint32_t sb = ((sp >>  0) & 255) >> 1;
+                output[(py + 1) * stride + (px + 1)] = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
             }
         }
+        if(alpha >= 255) {
+            output[py * stride + px] = col;
+        } else {
+            const uint32_t bg = output[py * stride + px];
+            const uint32_t inv = 255u - alpha;
+            const uint32_t r = (((col >> 16) & 255u) * alpha + ((bg >> 16) & 255u) * inv) / 255u;
+            const uint32_t g = (((col >>  8) & 255u) * alpha + ((bg >>  8) & 255u) * inv) / 255u;
+            const uint32_t b = (((col >>  0) & 255u) * alpha + ((bg >>  0) & 255u) * inv) / 255u;
+            output[py * stride + px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    };
+    uint idx = 0;
+    uint colIdx = 0;
+    while(idx < (uint)txt.size()) {
+        const uint lx = x0 + colIdx * charW;
+        if(lx + 3 >= width) break;
+        const uint32_t cp = nextUtf8Codepoint(txt, idx);
+        int accent = 0;
+        const char baseCh = foldPortugueseCodepoint(cp, accent);
+        uint8_t rows[5];
+        osdGlyph3x5(baseCh, rows);
+        for(uint ry = 0; ry < 5; ++ry) {
+            for(uint rx = 0; rx < 3; ++rx) {
+                if(rows[ry] & (4 >> rx)) putPx(lx + rx, y0 + ry);
+            }
+        }
+        if(accent == 1 && y0 >= 1) { putPx(lx + 2, y0 - 1); }
+        else if(accent == 2 && y0 >= 1) { putPx(lx, y0 - 1); }
+        else if(accent == 3 && y0 >= 1) { putPx(lx + 1, y0 - 1); }
+        else if(accent == 4 && y0 >= 1) { putPx(lx, y0 - 1); putPx(lx + 2, y0 - 1); }
+        else if(accent == 5) { putPx(lx + 1, y0 + 5); }
+        ++colIdx;
     }
 }
 
