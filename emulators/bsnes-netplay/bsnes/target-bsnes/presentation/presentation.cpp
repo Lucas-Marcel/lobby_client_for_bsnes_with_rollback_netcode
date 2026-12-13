@@ -611,7 +611,7 @@ auto Presentation::updateNetplayMenuLock(bool online) -> void {
   settingsSeparatorB.setVisible(enabled);
   videoSettings.setVisible(enabled);
   audioSettings.setVisible(enabled);
-  inputSettings.setVisible(enabled);
+  inputSettings.setVisible(true);
   hotkeySettings.setVisible(enabled);
   pathSettings.setVisible(enabled);
   emulatorSettings.setVisible(enabled);
