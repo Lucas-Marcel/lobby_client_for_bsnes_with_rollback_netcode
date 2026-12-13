@@ -639,13 +639,28 @@ auto Program::netplayPollChat() -> void {
     } else {
         bsHoldStartMs = 0;
     }
+    static int repeatVk = 0;
+    static uint64 repeatStartMs = 0;
+    static uint64 repeatLastMs = 0;
+
     if(bsEdge || bsRepeat) {
+        repeatVk = 0;
         while(netplay.chat.input.size() > 0) {
             uint8_t last = (uint8_t)netplay.chat.input[netplay.chat.input.size() - 1];
             netplay.chat.input.resize(netplay.chat.input.size() - 1);
             if((last & 0xC0) != 0x80) break;
         }
         return;
+    }
+
+    const uint64 nowMs = chrono::millisecond();
+    if(repeatVk != 0 && (GetAsyncKeyState(repeatVk) & 0x8000) == 0) {
+        repeatVk = 0;
+    }
+    int firedRepeatVk = 0;
+    if(repeatVk != 0 && nowMs - repeatStartMs >= 350 && nowMs - repeatLastMs >= 40) {
+        firedRepeatVk = repeatVk;
+        repeatLastMs = nowMs;
     }
 
     BYTE kbState[256] = {};
@@ -655,11 +670,17 @@ auto Program::netplayPollChat() -> void {
         if(vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL) continue;
         if(vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU) continue;
         const bool pressed = (vk == 'T') ? tEdge : keyPressedEdge(vk);
-        if(!pressed) continue;
+        const bool repeating = (vk == firedRepeatVk);
+        if(!pressed && !repeating) continue;
         if(netplay.chat.input.size() >= 90) break;
         wchar_t wbuf[4] = {};
         const int rc = ToUnicode((UINT)vk, MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC), kbState, wbuf, 4, 0);
         if(rc > 0) {
+            if(pressed) {
+                repeatVk = vk;
+                repeatStartMs = nowMs;
+                repeatLastMs = nowMs;
+            }
             char u8[16] = {};
             const int u8len = WideCharToMultiByte(CP_UTF8, 0, wbuf, rc, u8, sizeof(u8) - 1, nullptr, nullptr);
             for(int ui = 0; ui < u8len; ++ui) {
