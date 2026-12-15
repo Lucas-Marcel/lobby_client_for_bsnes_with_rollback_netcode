@@ -130,31 +130,151 @@ bool https_get_string(const std::wstring& host, const std::wstring& path, std::s
     return ok;
 }
 
-bool download_file_urlmon(const std::string& url, const std::string& dst_path, const std::atomic<bool>* abort_flag = nullptr) {
-    using PFN_URLDownloadToFileA = HRESULT(WINAPI*)(void*, LPCSTR, LPCSTR, DWORD, void*);
-    HMODULE hUrlmon = LoadLibraryA("urlmon.dll");
-    if (!hUrlmon) return false;
-    auto pDownload = reinterpret_cast<PFN_URLDownloadToFileA>(
-        reinterpret_cast<void*>(GetProcAddress(hUrlmon, "URLDownloadToFileA")));
+bool download_file_winhttp_once(const std::string& url, const std::string& dst_path, const std::atomic<bool>* abort_flag) {
+    const int wlen = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, nullptr, 0);
+    if (wlen <= 1) return false;
+    std::wstring wurl(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, wurl.data(), wlen);
+
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host[256] = {};
+    wchar_t path[2048] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(host));
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
+        return false;
+    }
+
+    HINTERNET hSession = WinHttpOpen(
+        L"SuperBbattleRomSync/1.0",
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+    if (!hSession) return false;
+    WinHttpSetTimeouts(hSession, 15000, 15000, 30000, 60000);
+    DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
+
+    HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
+    const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hRequest = WinHttpOpenRequest(
+        hConnect,
+        L"GET",
+        path,
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        flags
+    );
+    if (!hRequest) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return false;
+    }
+
     bool ok = false;
-    if (pDownload) {
-        std::error_code ec;
-        for (int attempt = 0; attempt < 3; ++attempt) {
-            if (abort_flag && abort_flag->load()) break;
-            if (attempt > 0) {
-                Sleep(attempt == 1 ? 800 : 1600);
-                if (abort_flag && abort_flag->load()) break;
-            }
-            fs::remove(dst_path, ec);
-            if (SUCCEEDED(pDownload(nullptr, url.c_str(), dst_path.c_str(), 0, nullptr)) &&
-                fs::exists(dst_path, ec) && fs::file_size(dst_path, ec) > 0) {
+    if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(hRequest, nullptr)) {
+        DWORD status = 0;
+        DWORD sz = sizeof(status);
+        WinHttpQueryHeaders(
+            hRequest,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            &status,
+            &sz,
+            WINHTTP_NO_HEADER_INDEX
+        );
+
+        wchar_t ctype[256] = {};
+        DWORD ctype_sz = sizeof(ctype);
+        WinHttpQueryHeaders(
+            hRequest,
+            WINHTTP_QUERY_CONTENT_TYPE,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            ctype,
+            &ctype_sz,
+            WINHTTP_NO_HEADER_INDEX
+        );
+        std::wstring wct(ctype);
+        for (wchar_t& wc : wct) wc = static_cast<wchar_t>(towlower(wc));
+        const bool is_html = (wct.find(L"text/html") != std::wstring::npos);
+
+        if (status == 200 && !is_html) {
+            std::ofstream ofs(dst_path, std::ios::binary | std::ios::trunc);
+            if (ofs.is_open()) {
+                char buf[65536];
+                DWORD avail = 0;
                 ok = true;
-                break;
+                while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                    if (abort_flag && abort_flag->load()) { ok = false; break; }
+                    DWORD to_read = (avail > sizeof(buf)) ? static_cast<DWORD>(sizeof(buf)) : avail;
+                    DWORD read = 0;
+                    if (!WinHttpReadData(hRequest, buf, to_read, &read)) { ok = false; break; }
+                    if (read == 0) break;
+                    ofs.write(buf, static_cast<std::streamsize>(read));
+                    if (!ofs.good()) { ok = false; break; }
+                }
+                ofs.close();
             }
         }
     }
-    FreeLibrary(hUrlmon);
-    return ok;
+
+    WinHttpCloseHandle(hRequest);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    std::error_code ec;
+    return ok && fs::exists(dst_path, ec) && fs::file_size(dst_path, ec) > 0;
+}
+
+bool download_file_winhttp(const std::string& url, const std::string& dst_path, const std::atomic<bool>* abort_flag = nullptr) {
+    std::error_code ec;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (abort_flag && abort_flag->load()) return false;
+        if (attempt > 0) {
+            Sleep(attempt == 1 ? 800 : 1600);
+            if (abort_flag && abort_flag->load()) return false;
+        }
+        fs::remove(dst_path, ec);
+        if (download_file_winhttp_once(url, dst_path, abort_flag)) {
+            return true;
+        }
+    }
+    fs::remove(dst_path, ec);
+    return false;
+}
+
+std::string normalize_google_drive_url(const std::string& url, bool& out_is_gdrive) {
+    out_is_gdrive = false;
+    if (url.find("drive.google.com") == std::string::npos &&
+        url.find("drive.usercontent.google.com") == std::string::npos) {
+        return url;
+    }
+    std::string id;
+    if (const size_t p = url.find("/file/d/"); p != std::string::npos) {
+        size_t start = p + 8;
+        size_t end = url.find_first_of("/?&", start);
+        id = url.substr(start, (end == std::string::npos) ? std::string::npos : (end - start));
+    } else if (const size_t p2 = url.find("id="); p2 != std::string::npos) {
+        size_t start = p2 + 3;
+        size_t end = url.find_first_of("&#", start);
+        id = url.substr(start, (end == std::string::npos) ? std::string::npos : (end - start));
+    }
+    if (!id.empty()) {
+        out_is_gdrive = true;
+        return "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t";
+    }
+    return url;
 }
 
 bool run_hidden_command(const std::string& cmd_line) {
@@ -195,26 +315,29 @@ RomPackSync::~RomPackSync() {
     }
 }
 
-std::string RomPackSync::load_configured_source() {
-    auto read_file = [](const fs::path& p) -> std::string {
+std::vector<std::string> RomPackSync::load_configured_sources() {
+    auto read_lines = [](const fs::path& p) -> std::vector<std::string> {
+        std::vector<std::string> out;
         std::ifstream ifs(p);
-        if (!ifs.is_open()) return {};
+        if (!ifs.is_open()) return out;
         std::string line;
         while (std::getline(ifs, line)) {
             line = trim_copy(line);
-            if (!line.empty() && line[0] != '#') return line;
+            if (!line.empty() && line[0] != '#') {
+                out.push_back(line);
+            }
         }
-        return {};
+        return out;
     };
-    std::string val = read_file("rompack_url.txt");
-    if (!val.empty()) return val;
+    auto vals = read_lines("rompack_url.txt");
+    if (!vals.empty()) return vals;
 #ifdef _WIN32
     char exe_buf[MAX_PATH] = {};
     if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
-        val = read_file(fs::path(exe_buf).parent_path() / "rompack_url.txt");
+        vals = read_lines(fs::path(exe_buf).parent_path() / "rompack_url.txt");
     }
 #endif
-    return val;
+    return vals;
 }
 
 std::string RomPackSync::state_file_path() {
@@ -248,7 +371,7 @@ std::string RomPackSync::extract_archive_org_id(const std::string& url_or_id) {
 }
 
 bool RomPackSync::is_configured() const {
-    return !load_configured_source().empty();
+    return !load_configured_sources().empty();
 }
 
 std::string RomPackSync::status_message() const {
@@ -272,8 +395,8 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
     if (m_thread.joinable()) {
         m_thread.join();
     }
-    const std::string src = load_configured_source();
-    if (src.empty() || roms_dir.empty()) {
+    const auto sources = load_configured_sources();
+    if (sources.empty() || roms_dir.empty()) {
         return;
     }
 
@@ -285,7 +408,7 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
         m_status_msg = "Checking ROM pack...";
     }
 
-    m_thread = std::thread([this, src, roms_dir, force]() {
+    m_thread = std::thread([this, sources, roms_dir, force]() {
 #ifdef _WIN32
         auto finish = [&](RomPackState st, bool ok, const std::string& msg, bool notify) {
             {
@@ -297,168 +420,183 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
             if (notify) m_just_finished.store(true);
         };
 
-        const std::string item_id = extract_archive_org_id(src);
         struct RemoteEntry {
             std::string name;
             std::string crc32;
             std::string url;
             bool is_zip = false;
         };
-        std::vector<RemoteEntry> entries;
-        std::string signature;
 
-        if (!item_id.empty()) {
-            const std::wstring wpath = L"/metadata/" + std::wstring(item_id.begin(), item_id.end()) + L"/files";
-            std::string body;
-            bool meta_ok = false;
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                if (m_abort.load()) return;
-                if (attempt > 0) Sleep(attempt == 1 ? 800 : 1600);
-                if (https_get_string(L"archive.org", wpath, body, 10000)) {
-                    meta_ok = true;
-                    break;
-                }
-            }
-            if (!meta_ok) {
-                finish(RomPackState::Error, false, "Could not reach ROM pack server.", force);
-                return;
-            }
-            try {
-                const auto j = nlohmann::json::parse(body);
-                if (j.contains("result") && j["result"].is_array()) {
-                    for (const auto& item : j["result"]) {
-                        const std::string name = item.value("name", "");
-                        if (name.empty()) continue;
-                        const std::string ext = to_lower_ascii(fs::path(name).extension().string());
-                        if (ext != ".zip" && ext != ".sfc" && ext != ".smc") continue;
-                        const std::string crc = item.value("crc32", "");
-                        entries.push_back(RemoteEntry{
-                            name,
-                            crc,
-                            "https://archive.org/download/" + item_id + "/" + url_encode_path_segment(name),
-                            ext == ".zip"
-                        });
+        std::string last_err = "Could not reach ROM pack server.";
+        for (size_t src_idx = 0; src_idx < sources.size(); ++src_idx) {
+            if (m_abort.load()) return;
+            const std::string& src = sources[src_idx];
+            const std::string item_id = extract_archive_org_id(src);
+            std::vector<RemoteEntry> entries;
+            std::string signature;
+
+            if (!item_id.empty()) {
+                const std::wstring wpath = L"/metadata/" + std::wstring(item_id.begin(), item_id.end()) + L"/files";
+                std::string body;
+                bool meta_ok = false;
+                for (int attempt = 0; attempt < 3; ++attempt) {
+                    if (m_abort.load()) return;
+                    if (attempt > 0) Sleep(attempt == 1 ? 800 : 1600);
+                    if (https_get_string(L"archive.org", wpath, body, 10000)) {
+                        meta_ok = true;
+                        break;
                     }
                 }
-            } catch (...) {
-                finish(RomPackState::Error, false, "Invalid ROM pack metadata.", force);
-                return;
-            }
-            std::sort(entries.begin(), entries.end(), [](const RemoteEntry& a, const RemoteEntry& b) {
-                return a.name < b.name;
-            });
-            for (const auto& e : entries) {
-                signature += e.name + ":" + e.crc32 + ";";
-            }
-        } else {
-            const std::string fname = fs::path(src).filename().string();
-            const std::string ext = to_lower_ascii(fs::path(src).extension().string());
-            entries.push_back(RemoteEntry{fname.empty() ? "rompack.zip" : fname, "", src, ext == ".zip" || ext.empty()});
-            signature = src;
-        }
-
-        if (entries.empty()) {
-            finish(RomPackState::Error, false, "No ROMs found in remote pack.", force);
-            return;
-        }
-
-        std::string prev_sig;
-        {
-            std::ifstream sifs(state_file_path());
-            if (sifs.is_open()) {
-                std::getline(sifs, prev_sig);
-                prev_sig = trim_copy(prev_sig);
-            }
-        }
-        const bool local_empty = !dir_has_roms(roms_dir);
-        if (!force && !local_empty && !signature.empty() && signature == prev_sig) {
-            finish(RomPackState::UpToDate, true, "ROM pack is up to date.", false);
-            return;
-        }
-
-        std::error_code ec;
-        fs::create_directories(roms_dir, ec);
-        char temp_dir[MAX_PATH] = {};
-        const DWORD tlen = GetTempPathA(MAX_PATH, temp_dir);
-        const fs::path tmp_root = (tlen > 0) ? fs::path(std::string(temp_dir, tlen)) : fs::temp_directory_path(ec);
-
-        int installed_roms = 0;
-        for (size_t i = 0; i < entries.size(); ++i) {
-            if (m_abort.load()) return;
-            const auto& e = entries[i];
-            m_state.store(RomPackState::Downloading);
-            {
-                std::lock_guard<std::mutex> lk(m_mtx);
-                m_status_msg = "Downloading " + e.name + "...";
-            }
-
-            if (!e.is_zip) {
-                const fs::path dst = fs::path(roms_dir) / fs::path(e.name).filename();
-                if (download_file_urlmon(e.url, dst.string(), &m_abort)) {
-                    ++installed_roms;
-                    m_downloaded_count.store(installed_roms);
+                if (!meta_ok) {
+                    last_err = "Could not reach ROM pack server.";
+                    continue;
                 }
+                try {
+                    const auto j = nlohmann::json::parse(body);
+                    if (j.contains("result") && j["result"].is_array()) {
+                        for (const auto& item : j["result"]) {
+                            const std::string name = item.value("name", "");
+                            if (name.empty()) continue;
+                            const std::string ext = to_lower_ascii(fs::path(name).extension().string());
+                            if (ext != ".zip" && ext != ".sfc" && ext != ".smc") continue;
+                            const std::string crc = item.value("crc32", "");
+                            entries.push_back(RemoteEntry{
+                                name,
+                                crc,
+                                "https://archive.org/download/" + item_id + "/" + url_encode_path_segment(name),
+                                ext == ".zip"
+                            });
+                        }
+                    }
+                } catch (...) {
+                    last_err = "Invalid ROM pack metadata.";
+                    continue;
+                }
+                std::sort(entries.begin(), entries.end(), [](const RemoteEntry& a, const RemoteEntry& b) {
+                    return a.name < b.name;
+                });
+                for (const auto& e : entries) {
+                    signature += e.name + ":" + e.crc32 + ";";
+                }
+            } else {
+                bool is_gdrive = false;
+                const std::string norm_url = normalize_google_drive_url(src, is_gdrive);
+                const std::string fname = is_gdrive ? "rompack.zip" : fs::path(src).filename().string();
+                const std::string ext = to_lower_ascii(fs::path(fname).extension().string());
+                entries.push_back(RemoteEntry{fname.empty() ? "rompack.zip" : fname, "", norm_url, is_gdrive || ext == ".zip" || ext.empty()});
+                signature = src;
+            }
+
+            if (entries.empty()) {
+                last_err = "No ROMs found in remote pack.";
                 continue;
             }
 
-            const fs::path tmp_zip = tmp_root / ("bbattle_rompack_" + std::to_string(i) + ".zip");
-            const fs::path tmp_ext = tmp_root / ("bbattle_rompack_ext_" + std::to_string(i));
-            fs::remove(tmp_zip, ec);
-            fs::remove_all(tmp_ext, ec);
-
-            if (!download_file_urlmon(e.url, tmp_zip.string(), &m_abort)) {
-                fs::remove(tmp_zip, ec);
-                finish(RomPackState::Error, false, "Failed to download " + e.name + ".", true);
-                return;
-            }
-
-            m_state.store(RomPackState::Extracting);
+            std::string prev_sig;
             {
-                std::lock_guard<std::mutex> lk(m_mtx);
-                m_status_msg = "Extracting " + e.name + "...";
+                std::ifstream sifs(state_file_path());
+                if (sifs.is_open()) {
+                    std::getline(sifs, prev_sig);
+                    prev_sig = trim_copy(prev_sig);
+                }
             }
-            fs::create_directories(tmp_ext, ec);
-            const std::string tar_cmd = "tar.exe -xf \"" + tmp_zip.string() + "\" -C \"" + tmp_ext.string() + "\"";
-            bool extracted = run_hidden_command(tar_cmd);
-            if (!extracted) {
-                const std::string ps_cmd =
-                    "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" +
-                    tmp_zip.string() + "' -DestinationPath '" + tmp_ext.string() + "' -Force\"";
-                extracted = run_hidden_command(ps_cmd);
-            }
-            if (!extracted) {
-                fs::remove(tmp_zip, ec);
-                fs::remove_all(tmp_ext, ec);
-                finish(RomPackState::Error, false, "Failed to extract " + e.name + ".", true);
+            const bool local_empty = !dir_has_roms(roms_dir);
+            if (!force && !local_empty && !signature.empty() && signature == prev_sig) {
+                finish(RomPackState::UpToDate, true, "ROM pack is up to date.", false);
                 return;
             }
 
-            for (const auto& f : fs::recursive_directory_iterator(tmp_ext, ec)) {
-                if (!f.is_regular_file(ec)) continue;
-                const std::string ext = to_lower_ascii(f.path().extension().string());
-                if (ext == ".sfc" || ext == ".smc" || ext == ".zip" || ext == ".7z") {
-                    const fs::path dst = fs::path(roms_dir) / f.path().filename();
-                    fs::copy_file(f.path(), dst, fs::copy_options::overwrite_existing, ec);
-                    if (!ec) {
+            std::error_code ec;
+            fs::create_directories(roms_dir, ec);
+            char temp_dir[MAX_PATH] = {};
+            const DWORD tlen = GetTempPathA(MAX_PATH, temp_dir);
+            const fs::path tmp_root = (tlen > 0) ? fs::path(std::string(temp_dir, tlen)) : fs::temp_directory_path(ec);
+
+            int installed_roms = 0;
+            bool source_failed = false;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                if (m_abort.load()) return;
+                const auto& e = entries[i];
+                m_state.store(RomPackState::Downloading);
+                {
+                    std::lock_guard<std::mutex> lk(m_mtx);
+                    m_status_msg = "Downloading " + e.name + "...";
+                }
+
+                if (!e.is_zip) {
+                    const fs::path dst = fs::path(roms_dir) / fs::path(e.name).filename();
+                    if (download_file_winhttp(e.url, dst.string(), &m_abort)) {
                         ++installed_roms;
                         m_downloaded_count.store(installed_roms);
                     }
+                    continue;
                 }
+
+                const fs::path tmp_zip = tmp_root / ("bbattle_rompack_" + std::to_string(i) + ".zip");
+                const fs::path tmp_ext = tmp_root / ("bbattle_rompack_ext_" + std::to_string(i));
+                fs::remove(tmp_zip, ec);
+                fs::remove_all(tmp_ext, ec);
+
+                if (!download_file_winhttp(e.url, tmp_zip.string(), &m_abort)) {
+                    fs::remove(tmp_zip, ec);
+                    last_err = "Failed to download " + e.name + ".";
+                    source_failed = true;
+                    break;
+                }
+
+                m_state.store(RomPackState::Extracting);
+                {
+                    std::lock_guard<std::mutex> lk(m_mtx);
+                    m_status_msg = "Extracting " + e.name + "...";
+                }
+                fs::create_directories(tmp_ext, ec);
+                const std::string tar_cmd = "tar.exe -xf \"" + tmp_zip.string() + "\" -C \"" + tmp_ext.string() + "\"";
+                bool extracted = run_hidden_command(tar_cmd);
+                if (!extracted) {
+                    const std::string ps_cmd =
+                        "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" +
+                        tmp_zip.string() + "' -DestinationPath '" + tmp_ext.string() + "' -Force\"";
+                    extracted = run_hidden_command(ps_cmd);
+                }
+                if (!extracted) {
+                    fs::remove(tmp_zip, ec);
+                    fs::remove_all(tmp_ext, ec);
+                    last_err = "Failed to extract " + e.name + ".";
+                    source_failed = true;
+                    break;
+                }
+
+                for (const auto& f : fs::recursive_directory_iterator(tmp_ext, ec)) {
+                    if (!f.is_regular_file(ec)) continue;
+                    const std::string ext = to_lower_ascii(f.path().extension().string());
+                    if (ext == ".sfc" || ext == ".smc" || ext == ".zip" || ext == ".7z") {
+                        const fs::path dst = fs::path(roms_dir) / f.path().filename();
+                        fs::copy_file(f.path(), dst, fs::copy_options::overwrite_existing, ec);
+                        if (!ec) {
+                            ++installed_roms;
+                            m_downloaded_count.store(installed_roms);
+                        }
+                    }
+                }
+
+                fs::remove(tmp_zip, ec);
+                fs::remove_all(tmp_ext, ec);
             }
 
-            fs::remove(tmp_zip, ec);
-            fs::remove_all(tmp_ext, ec);
+            if (!source_failed && installed_roms > 0) {
+                std::ofstream sofs(state_file_path(), std::ios::trunc);
+                if (sofs.is_open()) {
+                    sofs << signature << '\n';
+                }
+                finish(RomPackState::Synced, true, "ROM pack synced (" + std::to_string(installed_roms) + " ROMs).", true);
+                return;
+            }
+            if (!source_failed) {
+                last_err = "No ROM files were extracted from pack.";
+            }
         }
 
-        if (installed_roms > 0) {
-            std::ofstream sofs(state_file_path(), std::ios::trunc);
-            if (sofs.is_open()) {
-                sofs << signature << '\n';
-            }
-            finish(RomPackState::Synced, true, "ROM pack synced (" + std::to_string(installed_roms) + " ROMs).", true);
-        } else {
-            finish(RomPackState::Error, false, "No ROM files were extracted from pack.", true);
-        }
+        finish(RomPackState::Error, false, last_err, true);
 #else
         (void)roms_dir;
         (void)force;

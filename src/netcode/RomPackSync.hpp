@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace client::netcode {
 
@@ -41,7 +42,7 @@ public:
     bool consume_finished(bool& out_success, std::string& out_message);
 
 private:
-    static std::string load_configured_source();
+    static std::vector<std::string> load_configured_sources();
     static std::string extract_archive_org_id(const std::string& url_or_id);
     static std::string state_file_path();
 
