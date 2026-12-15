@@ -226,8 +226,16 @@ void apply_dark_titlebar(SDL_Window* win) {
 #endif
 
 bool Application::init(const std::string& title, int width, int height) {
+    auto report_init_error = [&](const std::string& what) {
+        const std::string msg = what + ": " + SDL_GetError();
+        std::cerr << "[Application] " << msg << '\n';
+#ifdef _WIN32
+        MessageBoxA(nullptr, msg.c_str(), title.c_str(), MB_OK | MB_ICONERROR);
+#endif
+    };
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
-        std::cerr << "[Application] SDL_Init failed: " << SDL_GetError() << '\n';
+        report_init_error("SDL_Init failed");
         return false;
     }
 
@@ -240,7 +248,7 @@ bool Application::init(const std::string& title, int width, int height) {
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_HIDDEN
     );
     if (!m_window) {
-        std::cerr << "[Application] SDL_CreateWindow failed: " << SDL_GetError() << '\n';
+        report_init_error("SDL_CreateWindow failed");
         return false;
     }
 #ifdef _WIN32
@@ -260,22 +268,19 @@ bool Application::init(const std::string& title, int width, int height) {
 #endif
     std::cout << "[Application] v" << ROLLBACK_CLIENT_APP_VERSION << " (rev " << ROLLBACK_CLIENT_BUILD_REV << ")\n";
 
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
     m_renderer = SDL_CreateRenderer(
         m_window,
         -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
     );
     if (!m_renderer) {
-        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "");
-        m_renderer = SDL_CreateRenderer(
-            m_window,
-            -1,
-            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
-        );
+        m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_ACCELERATED);
     }
     if (!m_renderer) {
-        std::cerr << "[Application] SDL_CreateRenderer failed: " << SDL_GetError() << '\n';
+        m_renderer = SDL_CreateRenderer(m_window, -1, SDL_RENDERER_SOFTWARE);
+    }
+    if (!m_renderer) {
+        report_init_error("SDL_CreateRenderer failed");
         return false;
     }
 
