@@ -260,11 +260,20 @@ bool Application::init(const std::string& title, int width, int height) {
 #endif
     std::cout << "[Application] v" << ROLLBACK_CLIENT_APP_VERSION << " (rev " << ROLLBACK_CLIENT_BUILD_REV << ")\n";
 
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
     m_renderer = SDL_CreateRenderer(
         m_window,
         -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
     );
+    if (!m_renderer) {
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "");
+        m_renderer = SDL_CreateRenderer(
+            m_window,
+            -1,
+            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
+        );
+    }
     if (!m_renderer) {
         std::cerr << "[Application] SDL_CreateRenderer failed: " << SDL_GetError() << '\n';
         return false;
@@ -488,7 +497,7 @@ int Application::run() {
 
     while (m_running) {
         const auto now = clock::now();
-        const double frame_dt = std::chrono::duration<double>(now - previous).count();
+        const double frame_dt = std::min(0.1, std::chrono::duration<double>(now - previous).count());
         previous = now;
         accumulator += frame_dt;
 
@@ -499,7 +508,12 @@ int Application::run() {
             accumulator -= fixed_dt;
         }
 
-        render();
+        const bool minimized = m_window && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0;
+        if (minimized) {
+            SDL_Delay(16);
+        } else {
+            render();
+        }
     }
 
     return 0;
