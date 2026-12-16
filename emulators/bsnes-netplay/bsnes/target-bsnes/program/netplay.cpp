@@ -263,12 +263,6 @@ auto Program::netplayRun() -> bool {
 
     if(netplay.mode == Netplay::Running) {
         gekko_network_poll(netplay.session);
-        const uint64 nowUs = chrono::microsecond();
-        if(netplay.stats.lastFrameUs != 0 && nowUs > netplay.stats.lastFrameUs) {
-            netplay.stats.ftSumMs += double(nowUs - netplay.stats.lastFrameUs) / 1000.0;
-            netplay.stats.ftCount++;
-        }
-        netplay.stats.lastFrameUs = nowUs;
     }
 
     netplay.counter++;
@@ -357,6 +351,8 @@ auto Program::netplayRun() -> bool {
     // at the start of the next update. Speculative frames must never feed the
     // spectator stream, the desync cache, or the rollback stats.
     bool inRunahead = false;
+    bool didAdvance = false;
+    bool didDisplayFrame = false;
     for (int i = 0; i < count; i++) {
         auto ev = updates[i];
         auto serial = serializer();
@@ -429,11 +425,36 @@ auto Program::netplayRun() -> bool {
                 }
             }
             emulator->run();
+            didAdvance = true;
+            if(!ev->data.adv.rolling_back && !ev->data.adv.running_ahead) {
+                didDisplayFrame = true;
+            }
             break;
         }
         }
     }
     emulator->setRunAhead(false);
+    if(netplay.mode == Netplay::Running) {
+        if(!didAdvance) {
+            // GekkoNet stalled waiting for peer: avoid 5000+ loops/sec spin
+            usleep(1000);
+        } else if(didDisplayFrame) {
+            const uint64 nowUs = chrono::microsecond();
+            if(netplay.stats.lastFrameUs != 0 && nowUs > netplay.stats.lastFrameUs) {
+                const uint64 elapsedUs = nowUs - netplay.stats.lastFrameUs;
+                // Safety pace if neither audio blocking nor VSync blocked the frame
+                if(elapsedUs < 14000) {
+                    usleep((uint)(15500 - elapsedUs));
+                }
+            }
+            const uint64 pacedUs = chrono::microsecond();
+            if(netplay.stats.lastFrameUs != 0 && pacedUs > netplay.stats.lastFrameUs) {
+                netplay.stats.ftSumMs += double(pacedUs - netplay.stats.lastFrameUs) / 1000.0;
+                netplay.stats.ftCount++;
+            }
+            netplay.stats.lastFrameUs = pacedUs;
+        }
+    }
     return true;
 }
 auto Program::netplayPollLocalInput(Netplay::Buttons &localInput) -> void {
