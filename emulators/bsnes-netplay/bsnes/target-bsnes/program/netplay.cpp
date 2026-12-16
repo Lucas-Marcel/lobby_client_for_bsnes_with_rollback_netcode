@@ -441,18 +441,10 @@ auto Program::netplayRun() -> bool {
         } else if(didDisplayFrame) {
             const uint64 nowUs = chrono::microsecond();
             if(netplay.stats.lastFrameUs != 0 && nowUs > netplay.stats.lastFrameUs) {
-                const uint64 elapsedUs = nowUs - netplay.stats.lastFrameUs;
-                // Safety pace if neither audio blocking nor VSync blocked the frame
-                if(elapsedUs < 14000) {
-                    usleep((uint)(15500 - elapsedUs));
-                }
-            }
-            const uint64 pacedUs = chrono::microsecond();
-            if(netplay.stats.lastFrameUs != 0 && pacedUs > netplay.stats.lastFrameUs) {
-                netplay.stats.ftSumMs += double(pacedUs - netplay.stats.lastFrameUs) / 1000.0;
+                netplay.stats.ftSumMs += double(nowUs - netplay.stats.lastFrameUs) / 1000.0;
                 netplay.stats.ftCount++;
             }
-            netplay.stats.lastFrameUs = pacedUs;
+            netplay.stats.lastFrameUs = nowUs;
         }
     }
     return true;
