@@ -348,7 +348,16 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
 
                 ImGui::Checkbox(tr(lang, "Draw Snow Effect When Idle", "Efeito Neve ao Pausar", "Efecto Nieve en Pausa"), &av.snow);
                 ImGui::SameLine(285.0f);
+                av.video_blocking = false;
+                ImGui::BeginDisabled();
                 ImGui::Checkbox(tr(lang, "Synchronize Video (VSync)", "Sincronizar Vídeo (VSync)", "Sincronizar Video (VSync)"), &av.video_blocking);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", tr(lang,
+                        "Disabled to prevent input lag and audio crackling during rollback netplay.",
+                        "Desativado para evitar lag de entrada e estalos no áudio durante o netplay.",
+                        "Desactivado para evitar retraso de entrada y chasquidos de audio en netplay."));
+                }
 
                 ImGui::Spacing();
                 ImGui::TextColored(theme.sub, "%s", tr(lang, "Startup Window Mode", "Modo de Janela Inicial", "Modo de Ventana Inicial"));

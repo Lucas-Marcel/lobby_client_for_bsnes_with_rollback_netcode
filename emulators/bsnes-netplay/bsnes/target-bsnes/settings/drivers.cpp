@@ -162,7 +162,7 @@ auto DriverSettings::videoDriverChanged() -> void {
   videoMonitorChanged();
   videoFormatChanged();
   videoExclusiveToggle.setChecked(video.exclusive()).setEnabled(video.hasExclusive());
-  videoBlockingToggle.setChecked(video.blocking()).setEnabled(video.hasBlocking());
+  videoBlockingToggle.setChecked(false).setEnabled(false);
   videoFlushToggle.setChecked(video.flush()).setEnabled(video.hasFlush());
   setGeometry(geometry());
 }

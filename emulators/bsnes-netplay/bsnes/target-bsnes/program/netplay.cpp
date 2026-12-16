@@ -221,7 +221,7 @@ auto Program::netplayStop() -> void {
 
     inputSettings.pauseEmulation.setChecked();
 
-    video.setBlocking(settings.video.blocking);
+    video.setBlocking(false);
     audio.setBlocking(settings.audio.blocking);
     program.mute &= ~Mute::Always;
 
