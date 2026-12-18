@@ -297,7 +297,7 @@ bool run_hidden_command(const std::string& cmd_line) {
             &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 120000);
+    WaitForSingleObject(pi.hProcess, 300000);
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hThread);
