@@ -498,20 +498,112 @@ std::string url_encode_utf8(const std::string& s) {
 
 std::vector<std::string> build_libretro_stem_candidates(const std::string& stem) {
     std::vector<std::string> out;
-    out.push_back(stem);
-    // No-Intro / Libretro moves leading "The " -> ", The" before " - " or " ("
-    if (stem.rfind("The ", 0) == 0) {
-        const std::string rest = stem.substr(4);
-        const auto dash = rest.find(" - ");
-        const auto paren = rest.find(" (");
-        size_t split = std::string::npos;
-        if (dash != std::string::npos && paren != std::string::npos) split = std::min(dash, paren);
-        else if (dash != std::string::npos) split = dash;
-        else if (paren != std::string::npos) split = paren;
-        if (split != std::string::npos) {
-            out.push_back(rest.substr(0, split) + ", The" + rest.substr(split));
-        } else {
-            out.push_back(rest + ", The");
+    auto push_unique = [&](const std::string& s) {
+        if (s.empty()) return;
+        for (const auto& existing : out) {
+            if (existing == s) return;
+        }
+        out.push_back(s);
+    };
+
+    auto add_the_variant = [&](const std::string& s) {
+        push_unique(s);
+        // No-Intro / Libretro moves leading "The " -> ", The" before " - " or " ("
+        if (s.rfind("The ", 0) == 0 || s.rfind("the ", 0) == 0) {
+            const std::string rest = s.substr(4);
+            const auto dash = rest.find(" - ");
+            const auto paren = rest.find(" (");
+            size_t split = std::string::npos;
+            if (dash != std::string::npos && paren != std::string::npos) split = std::min(dash, paren);
+            else if (dash != std::string::npos) split = dash;
+            else if (paren != std::string::npos) split = paren;
+            if (split != std::string::npos) {
+                push_unique(rest.substr(0, split) + ", The" + rest.substr(split));
+            } else {
+                push_unique(rest + ", The");
+            }
+        }
+    };
+
+    // Normalize underscores/extra spaces and strip [...] tags (e.g. [!], [T+Por], [h1])
+    auto clean_brackets_and_spaces = [](const std::string& in) -> std::string {
+        std::string tmp;
+        tmp.reserve(in.size());
+        bool in_bracket = false;
+        for (char c : in) {
+            if (c == '[') { in_bracket = true; continue; }
+            if (c == ']') { in_bracket = false; continue; }
+            if (!in_bracket) {
+                tmp.push_back(c == '_' ? ' ' : c);
+            }
+        }
+        std::string collapsed;
+        collapsed.reserve(tmp.size());
+        bool prev_space = true;
+        for (char c : tmp) {
+            if (c == ' ' || c == '\t') {
+                if (!prev_space) {
+                    collapsed.push_back(' ');
+                    prev_space = true;
+                }
+            } else {
+                collapsed.push_back(c);
+                prev_space = false;
+            }
+        }
+        while (!collapsed.empty() && collapsed.back() == ' ') collapsed.pop_back();
+        return collapsed;
+    };
+
+    // Strip all (...) and [...] tags to get the bare game title
+    auto strip_all_tags = [&](const std::string& in) -> std::string {
+        std::string tmp;
+        tmp.reserve(in.size());
+        int paren_depth = 0;
+        int bracket_depth = 0;
+        for (char c : in) {
+            if (c == '(') { ++paren_depth; continue; }
+            if (c == ')') { if (paren_depth > 0) --paren_depth; continue; }
+            if (c == '[') { ++bracket_depth; continue; }
+            if (c == ']') { if (bracket_depth > 0) --bracket_depth; continue; }
+            if (paren_depth == 0 && bracket_depth == 0) {
+                tmp.push_back(c == '_' ? ' ' : c);
+            }
+        }
+        return clean_brackets_and_spaces(tmp);
+    };
+
+    add_the_variant(stem);
+    const std::string no_brackets = clean_brackets_and_spaces(stem);
+    add_the_variant(no_brackets);
+
+    const std::string base = strip_all_tags(stem);
+    if (!base.empty()) {
+        std::vector<std::string> bases;
+        bases.push_back(base);
+        if (base.rfind("The ", 0) == 0 || base.rfind("the ", 0) == 0) {
+            const std::string rest = base.substr(4);
+            const auto dash = rest.find(" - ");
+            if (dash != std::string::npos) {
+                bases.push_back(rest.substr(0, dash) + ", The" + rest.substr(dash));
+            } else {
+                bases.push_back(rest + ", The");
+            }
+        }
+        static constexpr const char* kRegionSuffixes[] = {
+            " (USA)",
+            " (USA, Europe)",
+            " (World)",
+            " (Europe)",
+            " (Japan)",
+            " (Japan, USA) (En,Ja)",
+            " (USA) (Rev 1)",
+            " (USA) (Rev 2)"
+        };
+        for (const auto& b : bases) {
+            for (const char* suf : kRegionSuffixes) {
+                push_unique(b + suf);
+            }
         }
     }
     return out;
@@ -666,11 +758,15 @@ SDL_Texture* TextureAtlas::thumbnail(const std::string& rom_stem) const {
         return it->second;
     }
 
-    const std::string p1 = "assets/thumbnails/bsnes/" + rom_stem + ".png";
-    const std::string p2 = "../assets/thumbnails/bsnes/" + rom_stem + ".png";
-    SDL_Texture* tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p1.c_str());
-    if (!tex) {
-        tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p2.c_str());
+    SDL_Texture* tex = nullptr;
+    for (const auto& cand : build_libretro_stem_candidates(rom_stem)) {
+        const std::string p1 = "assets/thumbnails/bsnes/" + cand + ".png";
+        const std::string p2 = "../assets/thumbnails/bsnes/" + cand + ".png";
+        tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p1.c_str());
+        if (!tex) {
+            tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, p2.c_str());
+        }
+        if (tex) break;
     }
     if (tex) {
         m_thumbnails.emplace(rom_stem, tex);
