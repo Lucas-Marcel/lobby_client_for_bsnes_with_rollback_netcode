@@ -27,6 +27,16 @@ struct LobbyCallbacks {
     std::function<void(int)> on_language_changed;
     std::function<void(bool)> on_status_changed;
     std::function<void()> on_sync_rompack;
+    std::function<void()> on_save_speedruns;
+    std::function<void(const SpeedrunEntry& entry)> on_submit_speedrun;
+    std::function<void()> on_refresh_speedruns;
+    std::function<void(const std::string& game, const std::string& rom_path, int delay, const std::string& mode, int max_players)> on_koth_create;
+    std::function<void(const KothRoomSummary&)> on_koth_join;
+    std::function<void()> on_koth_leave;
+    std::function<void()> on_koth_skip;
+    std::function<void()> on_koth_start;
+    std::function<void(const std::string& winner, bool host_override)> on_koth_report;
+    std::function<void(const std::string& text)> on_koth_chat;
 };
 
 /// Draws a clean player initials badge at `pos` with `size`.

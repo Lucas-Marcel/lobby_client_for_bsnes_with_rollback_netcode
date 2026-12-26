@@ -90,6 +90,7 @@ class ClientSession:
         self.room_emulator = "bsnes"
         self.room_delay = 0
         self.room_mode = "P2P"
+        self.koth_room_id = ""
 
         self.is_relay_node = False
 
@@ -227,13 +228,47 @@ class RollbackLobbyServer:
         self.rooms: Dict[str, Set[str]] = {}
         self.relays: Dict[str, dict] = {}
         self.live_streams: Dict[str, dict] = {}
+        self.koth_rooms: Dict[str, dict] = {}
+        self.speedruns_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speedruns.json")
+        self.speedruns: List[dict] = self._load_speedruns()
         self.active_matches: List[dict] = []
         self.endpoint_to_match: Dict[Tuple[str, int], Tuple[dict, str]] = {}
         self.public_ip = detect_public_ip()
         self._next_id = 1
+        self._next_koth_id = 1
         self._next_match_id = 1
         self._fast_relay = None
         self._load_fast_relay()
+
+    def _load_speedruns(self) -> List[dict]:
+        try:
+            if os.path.isfile(self.speedruns_path):
+                with open(self.speedruns_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    return data
+        except Exception as e:
+            logger.warning(f"Failed to load speedruns.json: {e}")
+        return []
+
+    def _save_speedruns(self):
+        try:
+            tmp = self.speedruns_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.speedruns, f, separators=(",", ":"))
+            os.replace(tmp, self.speedruns_path)
+        except Exception as e:
+            logger.warning(f"Failed to save speedruns.json: {e}")
+
+    def _speedrun_board_payload(self) -> dict:
+        ordered = sorted(
+            self.speedruns,
+            key=lambda e: (int(e.get("time_ms", 0)), str(e.get("recorded_at", "")))
+        )[:500]
+        return {"type": "SPEEDRUN_BOARD", "entries": ordered}
+
+    async def broadcast_speedrun_board(self, room: str):
+        await self.broadcast_room(room, self._speedrun_board_payload())
 
     def _load_fast_relay(self):
         so_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay_fast.so")
@@ -404,6 +439,140 @@ class RollbackLobbyServer:
                 await partner.send({"type": "ROOM_CHAT", "sender": "System", "text": f"{session.name} {reason_suffix}"})
         await self.broadcast_open_hosts(session.room)
         await self.broadcast_player_list(session.room)
+
+    async def broadcast_koth_rooms(self, lobby_room: str):
+        items = []
+        for kid, kr in self.koth_rooms.items():
+            if kr["lobby_room"] != lobby_room:
+                continue
+            valid_q = [cid for cid in kr["queue"] if cid in self.clients]
+            kr["queue"] = valid_q
+            if not valid_q:
+                continue
+            host_s = self.clients.get(kr["host_id"])
+            king_s = self.clients.get(valid_q[0])
+            items.append({
+                "id": kid,
+                "host_id": kr["host_id"],
+                "host_name": host_s.name if host_s else (king_s.name if king_s else "?"),
+                "game": kr["game"],
+                "emulator": kr["emulator"],
+                "mode": kr["mode"],
+                "delay": kr["delay"],
+                "max_players": kr["max_players"],
+                "count": len(valid_q),
+                "king_name": king_s.name if king_s else "",
+                "win_streak": kr["win_streak"],
+                "in_match": kr["in_match"],
+                "rom_hash": kr["rom_hash"],
+            })
+        await self.broadcast_room(lobby_room, {"type": "KOTH_ROOMS", "rooms": items})
+
+    async def broadcast_koth_state(self, kr: dict):
+        valid_q = [cid for cid in kr["queue"] if cid in self.clients]
+        kr["queue"] = valid_q
+        members = []
+        for cid in valid_q:
+            s = self.clients[cid]
+            members.append({
+                "id": s.client_id,
+                "name": s.name,
+                "country": s.country,
+                "avatar": s.avatar,
+                "ping_ms": s.ping_ms,
+                "status": s.status,
+            })
+        p1_rep = kr["reports"].get(valid_q[0], "") if len(valid_q) >= 1 else ""
+        p2_rep = kr["reports"].get(valid_q[1], "") if len(valid_q) >= 2 else ""
+        payload = {
+            "type": "KOTH_STATE",
+            "active": True,
+            "id": kr["id"],
+            "host_id": kr["host_id"],
+            "game": kr["game"],
+            "emulator": kr["emulator"],
+            "mode": kr["mode"],
+            "delay": kr["delay"],
+            "max_players": kr["max_players"],
+            "rom_hash": kr["rom_hash"],
+            "win_streak": kr["win_streak"],
+            "in_match": kr["in_match"],
+            "p1_report": p1_rep,
+            "p2_report": p2_rep,
+            "members": members,
+        }
+        for cid in valid_q:
+            s = self.clients.get(cid)
+            if s:
+                await s.send(payload)
+
+    async def broadcast_koth_chat(self, kr: dict, sender: str, text: str, is_system: bool = False):
+        payload = {
+            "type": "KOTH_CHAT",
+            "sender": sender,
+            "text": text,
+            "is_system": is_system,
+        }
+        for cid in list(kr["queue"]):
+            s = self.clients.get(cid)
+            if s:
+                await s.send(payload)
+
+    async def apply_koth_result(self, kr: dict, winner: str, reason: str):
+        valid_q = [cid for cid in kr["queue"] if cid in self.clients]
+        kr["queue"] = valid_q
+        if len(valid_q) < 2:
+            kr["in_match"] = False
+            kr["reports"].clear()
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_rooms(kr["lobby_room"])
+            return
+        p1_id, p2_id = valid_q[0], valid_q[1]
+        p1 = self.clients.get(p1_id)
+        p2 = self.clients.get(p2_id)
+        if winner == "P1":
+            kr["win_streak"] = int(kr.get("win_streak", 0)) + 1
+            kr["queue"].append(kr["queue"].pop(1))  # loser (P2) goes to back
+            msg = f"{reason}: {p1.name if p1 else 'P1'} stays King ({kr['win_streak']} streak)! {p2.name if p2 else 'P2'} moved to back of queue."
+        else:
+            kr["win_streak"] = 1
+            kr["queue"].append(kr["queue"].pop(0))  # loser (P1) goes to back; P2 becomes new King
+            msg = f"{reason}: {p2.name if p2 else 'P2'} is the new King! {p1.name if p1 else 'P1'} moved to back of queue."
+        kr["in_match"] = False
+        kr["reports"].clear()
+        await self.broadcast_koth_state(kr)
+        await self.broadcast_koth_rooms(kr["lobby_room"])
+        await self.broadcast_koth_chat(kr, "System", msg, True)
+
+    async def leave_koth_room(self, session: ClientSession, reason_suffix: str = "left the KOTH room."):
+        kid = session.koth_room_id
+        if not kid:
+            return
+        session.koth_room_id = ""
+        await session.send({"type": "KOTH_STATE", "active": False})
+        kr = self.koth_rooms.get(kid)
+        if not kr:
+            return
+        if session.client_id in kr["queue"]:
+            was_front = (kr["queue"][0] == session.client_id)
+            kr["queue"].remove(session.client_id)
+            if was_front:
+                kr["win_streak"] = 0
+                kr["in_match"] = False
+                kr["reports"].clear()
+            elif len(kr["queue"]) < 2:
+                kr["in_match"] = False
+                kr["reports"].clear()
+        kr["reports"].pop(session.client_id, None)
+        kr["queue"] = [cid for cid in kr["queue"] if cid in self.clients]
+        if not kr["queue"]:
+            self.koth_rooms.pop(kid, None)
+        else:
+            if kr["host_id"] == session.client_id:
+                kr["host_id"] = kr["queue"][0]
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_chat(kr, "System", f"{session.name} {reason_suffix}", True)
+        await self.broadcast_koth_rooms(kr["lobby_room"])
 
     async def start_match_pair(
         self,
@@ -610,6 +779,8 @@ class RollbackLobbyServer:
             await self.broadcast_player_list(session.room)
             await self.broadcast_open_hosts(session.room)
             await self.broadcast_live_matches(session.room)
+            await self.broadcast_koth_rooms(session.room)
+            await session.send(self._speedrun_board_payload())
 
         elif mtype == "STATUS":
             if not (session.hosting_game or session.room_partner_id):
@@ -822,8 +993,211 @@ class RollbackLobbyServer:
                 opp.status = "AVAILABLE"
                 opp.opponent_id = None
                 opp.is_match_p1 = False
+            if session.koth_room_id and session.koth_room_id in self.koth_rooms:
+                kr = self.koth_rooms[session.koth_room_id]
+                if kr.get("in_match"):
+                    kr["in_match"] = False
+                    await self.broadcast_koth_state(kr)
+                    await self.broadcast_koth_rooms(kr["lobby_room"])
+                    await self.broadcast_koth_chat(kr, "System", "Match finished! P1/P2 report the winner to rotate the queue.", True)
             await self.broadcast_live_matches(session.room)
             await self.broadcast_player_list(session.room)
+
+        elif mtype == "KOTH_CREATE":
+            if session.koth_room_id:
+                await self.leave_koth_room(session, "left to create a new KOTH room.")
+            if session.room_partner_id or session.hosting_game:
+                await self.leave_match_room(session, "moved to a KOTH room.")
+            kid = f"k{self._next_koth_id}"
+            self._next_koth_id += 1
+            game = str(msg.get("game", "")).strip()[:120]
+            if not game:
+                return
+            try:
+                delay_val = max(0, min(7, int(msg.get("delay", 0))))
+            except (TypeError, ValueError):
+                delay_val = 0
+            try:
+                max_p = max(2, min(16, int(msg.get("max_players", 16))))
+            except (TypeError, ValueError):
+                max_p = 16
+            mode_val = str(msg.get("mode", "P2P")).upper()
+            if mode_val not in ("P2P", "RELAY"):
+                mode_val = "P2P"
+            kr = {
+                "id": kid,
+                "lobby_room": session.room,
+                "host_id": session.client_id,
+                "game": game,
+                "emulator": str(msg.get("emulator", "bsnes")),
+                "mode": mode_val,
+                "delay": delay_val,
+                "max_players": max_p,
+                "rom_hash": str(msg.get("rom_hash", "")).strip().lower(),
+                "queue": [session.client_id],
+                "win_streak": 0,
+                "in_match": False,
+                "reports": {},
+            }
+            self.koth_rooms[kid] = kr
+            session.koth_room_id = kid
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_rooms(session.room)
+            await self.broadcast_koth_chat(kr, "System", f"{session.name} opened a King of the Hill room for {game}.", True)
+
+        elif mtype == "KOTH_JOIN":
+            kid = str(msg.get("room_id", "")).strip()
+            kr = self.koth_rooms.get(kid)
+            if not kr:
+                await session.send({"type": "SYSTEM", "text": "KOTH room no longer exists."})
+                return
+            if session.koth_room_id == kid:
+                await self.broadcast_koth_state(kr)
+                return
+            if len(kr["queue"]) >= kr["max_players"]:
+                await session.send({"type": "SYSTEM", "text": "KOTH room is full."})
+                return
+            if session.koth_room_id:
+                await self.leave_koth_room(session, "joined another KOTH room.")
+            if session.room_partner_id or session.hosting_game:
+                await self.leave_match_room(session, "joined a KOTH room.")
+            kr["queue"].append(session.client_id)
+            session.koth_room_id = kid
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_rooms(kr["lobby_room"])
+            await self.broadcast_koth_chat(kr, "System", f"{session.name} joined the queue (#{len(kr['queue'])}).", True)
+
+        elif mtype == "KOTH_LEAVE":
+            await self.leave_koth_room(session, "left the KOTH room.")
+
+        elif mtype == "KOTH_SKIP":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            if kr and not kr["in_match"] and session.client_id in kr["queue"] and len(kr["queue"]) > 1:
+                idx = kr["queue"].index(session.client_id)
+                kr["queue"].append(kr["queue"].pop(idx))
+                if idx == 0:
+                    kr["win_streak"] = 0
+                kr["reports"].clear()
+                await self.broadcast_koth_state(kr)
+                await self.broadcast_koth_rooms(kr["lobby_room"])
+                await self.broadcast_koth_chat(kr, "System", f"{session.name} moved to the back of the queue.", True)
+
+        elif mtype == "KOTH_CHAT":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            text = str(msg.get("text", "")).strip()
+            if kr and text:
+                await self.broadcast_koth_chat(kr, session.name, text, False)
+
+        elif mtype == "KOTH_START":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            if not kr or kr["in_match"] or len(kr["queue"]) < 2:
+                return
+            if session.client_id not in (kr["host_id"], kr["queue"][0]):
+                return
+            p1 = self.clients.get(kr["queue"][0])
+            p2 = self.clients.get(kr["queue"][1])
+            if not p1 or not p2:
+                return
+            delay_val = kr["delay"]
+            if "delay" in msg:
+                try:
+                    delay_val = max(0, min(7, int(msg["delay"])))
+                    kr["delay"] = delay_val
+                except (TypeError, ValueError):
+                    pass
+            kr["in_match"] = True
+            kr["reports"].clear()
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_rooms(kr["lobby_room"])
+            await self.broadcast_koth_chat(kr, "System", f"Starting match: {p1.name} (King) vs {p2.name}!", True)
+            await self.start_match_pair(
+                p1,
+                p2,
+                kr["emulator"],
+                kr["game"],
+                delay_val,
+                2,
+                kr["mode"],
+            )
+
+        elif mtype == "KOTH_REPORT":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            if not kr or len(kr["queue"]) < 2:
+                return
+            winner = str(msg.get("winner", "")).upper()
+            if winner not in ("P1", "P2"):
+                return
+            is_host = (session.client_id == kr["host_id"])
+            is_override = bool(msg.get("override", False)) and is_host
+            p1_id, p2_id = kr["queue"][0], kr["queue"][1]
+            if not is_override and session.client_id not in (p1_id, p2_id):
+                return
+            if is_override:
+                await self.apply_koth_result(kr, winner, f"Host {session.name} confirmed")
+                return
+            kr["reports"][session.client_id] = winner
+            r1 = kr["reports"].get(p1_id)
+            r2 = kr["reports"].get(p2_id)
+            if r1 and r2:
+                if r1 == r2:
+                    await self.apply_koth_result(kr, r1, "Both players confirmed")
+                else:
+                    kr["reports"].clear()
+                    await self.broadcast_koth_state(kr)
+                    await self.broadcast_koth_chat(kr, "System", "Conflict in match report! Host can choose P1 Won or P2 Won.", True)
+            else:
+                await self.broadcast_koth_state(kr)
+                await self.broadcast_koth_chat(kr, "System", f"{session.name} reported {winner} won. Waiting for opponent confirmation.", True)
+
+        elif mtype == "SPEEDRUN_LIST":
+            await session.send(self._speedrun_board_payload())
+
+        elif mtype == "SPEEDRUN_SUBMIT":
+            game = str(msg.get("game", "")).strip()[:120]
+            category = str(msg.get("category", "Any%")).strip()[:40] or "Any%"
+            notes = str(msg.get("notes", "")).strip()[:140]
+            try:
+                time_ms = int(msg.get("time_ms", 0))
+            except (TypeError, ValueError):
+                time_ms = 0
+            if game and 0 < time_ms < 86400000:
+                runner = session.name or "Player"
+                country = (str(msg.get("country", "")).strip()[:4] or session.country or "BR").upper()
+                recorded_at = time.strftime("%Y-%m-%d %H:%M")
+                key = (runner.lower(), game.lower(), category.lower())
+                existing = None
+                for item in self.speedruns:
+                    ikey = (
+                        str(item.get("runner", "")).lower(),
+                        str(item.get("game", "")).lower(),
+                        str(item.get("category", "")).lower(),
+                    )
+                    if ikey == key:
+                        existing = item
+                        break
+                changed = False
+                if existing is None:
+                    self.speedruns.append({
+                        "id": str(msg.get("id", ""))[:40] or f"sr_{int(time.time() * 1000)}",
+                        "game": game,
+                        "category": category,
+                        "runner": runner,
+                        "country": country,
+                        "time_ms": time_ms,
+                        "recorded_at": recorded_at,
+                        "notes": notes,
+                    })
+                    changed = True
+                elif time_ms < int(existing.get("time_ms", time_ms + 1)):
+                    existing["time_ms"] = time_ms
+                    existing["country"] = country
+                    existing["recorded_at"] = recorded_at
+                    existing["notes"] = notes
+                    changed = True
+                if changed:
+                    self._save_speedruns()
+                    await self.broadcast_speedrun_board(session.room)
+            return
 
         elif mtype == "RELAY_REGISTER":
             session.is_relay_node = True
@@ -1129,11 +1503,14 @@ class RollbackLobbyServer:
                 opp.status = "AVAILABLE"
                 opp.opponent_id = None
                 await opp.send({"type": "OPPONENT_DISCONNECTED", "name": session.name, "reason": "APP_CLOSED"})
+            if session.koth_room_id:
+                await self.leave_koth_room(session, "disconnected.")
             if session.room_partner_id or session.hosting_game:
                 await self.leave_match_room(session, "disconnected.")
             self.remove_matches_for_client(cid)
             await self.broadcast_open_hosts(session.room)
             await self.broadcast_live_matches(session.room)
+            await self.broadcast_koth_rooms(session.room)
             await self.broadcast_player_list(session.room)
             try:
                 writer.close()

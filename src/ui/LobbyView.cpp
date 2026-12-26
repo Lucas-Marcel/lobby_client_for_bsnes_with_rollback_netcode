@@ -1,5 +1,7 @@
 #include "ui/LobbyView.hpp"
 #include "ui/I18n.hpp"
+#include "ui/KothView.hpp"
+#include "ui/SpeedrunView.hpp"
 #include "core/AppVersion.hpp"
 
 #include <algorithm>
@@ -943,6 +945,102 @@ void render_lobby_dashboard(
     ImGui::PopStyleColor();
 
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
+
+    // Compact view switcher bar (Lobby | Speedrun)
+    {
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        const float tab_h = std::max(24.0f, std::round(28.0f * ui_scale));
+        const float tab_w = std::round(132.0f * ui_scale);
+        const float tab_gap = std::round(6.0f * ui_scale);
+
+        auto draw_tab_pill = [&](const char* id, const char* label, MainTab tab) {
+            const bool active = (state.active_tab == tab);
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton(id, ImVec2(tab_w, tab_h))) {
+                state.active_tab = tab;
+            }
+            const bool hov = ImGui::IsItemHovered();
+            tdl->AddRectFilled(
+                p0,
+                ImVec2(p0.x + tab_w, p0.y + tab_h),
+                active ? to_imu32(theme.sel_bg) : (hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg)),
+                6.0f * ui_scale
+            );
+            tdl->AddRect(
+                p0,
+                ImVec2(p0.x + tab_w, p0.y + tab_h),
+                (active || hov) ? to_imu32(theme.accent) : to_imu32(theme.border),
+                6.0f * ui_scale,
+                0,
+                active ? 1.8f : 1.0f
+            );
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            tdl->AddText(
+                ImVec2(p0.x + (tab_w - ts.x) * 0.5f, p0.y + (tab_h - ts.y) * 0.5f - 1.0f),
+                active ? to_imu32(theme.accent) : (hov ? to_imu32(theme.text) : to_imu32(theme.sub)),
+                label
+            );
+        };
+
+        draw_tab_pill("##MainTabLobby", tr(lang, "Lobby", "Lobby", "Lobby"), MainTab::Lobby);
+        ImGui::SameLine(0.0f, tab_gap);
+        char sr_label[64];
+        if (!state.speedruns.empty()) {
+            std::snprintf(sr_label, sizeof(sr_label), "%s (%zu)", tr(lang, "Speedrun", "Speedrun", "Speedrun"), state.speedruns.size());
+        } else {
+            std::snprintf(sr_label, sizeof(sr_label), "%s", tr(lang, "Speedrun", "Speedrun", "Speedrun"));
+        }
+        draw_tab_pill("##MainTabSpeedrun", sr_label, MainTab::Speedrun);
+        ImGui::SameLine(0.0f, tab_gap);
+        char koth_label[64];
+        if (!state.koth_rooms.empty()) {
+            std::snprintf(koth_label, sizeof(koth_label), "KOTH (%zu)", state.koth_rooms.size());
+        } else {
+            std::snprintf(koth_label, sizeof(koth_label), "KOTH");
+        }
+        draw_tab_pill("##MainTabKoth", koth_label, MainTab::Koth);
+
+        if (state.active_tab == MainTab::Speedrun) {
+            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
+            ImGui::TextColored(theme.muted, "%s", tr(lang,
+                "Local timer & leaderboard (saved to speedruns.json)",
+                "Cronômetro e ranking locais (salvos em speedruns.json)",
+                "Cronómetro y clasificación locales (guardados en speedruns.json)"));
+        } else if (state.active_tab == MainTab::Koth) {
+            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
+            ImGui::TextColored(theme.muted, "%s", tr(lang,
+                "King of the Hill (Winner Stays On queue)",
+                "King of the Hill (Rei da Colina / Quem ganha fica)",
+                "King of the Hill (El ganador se queda)"));
+        } else if (state.speedrun_timer.running) {
+            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
+            ImGui::TextColored(theme.green, "%s", tr(lang,
+                "Speedrun timer is running...",
+                "Cronômetro de speedrun em andamento...",
+                "El cronómetro de speedrun está corriendo..."));
+        }
+    }
+
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+
+    if (state.active_tab == MainTab::Speedrun) {
+        const std::string sr_sel_title = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].title;
+        const std::string sr_sel_path = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].full_path;
+        render_speedrun_view(state, sr_sel_title, sr_sel_path, atlas, theme, callbacks, ui_scale, gap, is_widescreen);
+        ImGui::End();
+        return;
+    }
+
+    if (state.active_tab == MainTab::Koth) {
+        const std::string k_sel_title = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].title;
+        const std::string k_sel_path = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].full_path;
+        render_koth_view(state, k_sel_title, k_sel_path, atlas, theme, callbacks, ui_scale, gap, is_widescreen);
+        ImGui::End();
+        return;
+    }
 
     // =========================================================================
     // MAIN CONTENT: CHAT | PLAYING MATCHES | PLAYERS

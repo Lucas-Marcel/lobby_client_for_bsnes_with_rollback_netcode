@@ -154,10 +154,115 @@ struct MatchRoomState {
     bool scroll_to_bottom = false;
 };
 
+enum class MainTab {
+    Lobby = 0,
+    Speedrun,
+    Koth
+};
+
+struct KothRoomSummary {
+    std::string id;
+    std::string host_id;
+    std::string host_name;
+    std::string game;
+    std::string emulator = "bsnes";
+    std::string mode = "P2P";
+    int delay_frames = 0;
+    int max_players = 16;
+    int count = 0;
+    std::string king_name;
+    int win_streak = 0;
+    bool in_match = false;
+    std::string rom_hash;
+};
+
+struct KothMember {
+    std::string id;
+    std::string name;
+    std::string country = "BR";
+    int avatar_idx = 0;
+    int ping_ms = 0;
+    std::string status = "AVAILABLE";
+};
+
+struct KothRoomState {
+    bool active = false;
+    std::string id;
+    std::string host_id;
+    std::string game;
+    std::string emulator = "bsnes";
+    std::string mode = "P2P";
+    int delay_frames = 0;
+    int max_players = 16;
+    std::string rom_hash;
+    int win_streak = 0;
+    bool in_match = false;
+    std::string p1_report;
+    std::string p2_report;
+    std::vector<KothMember> members;
+    std::vector<ChatMessage> chat_messages;
+    char chat_input[256] = {};
+    bool scroll_to_bottom = false;
+};
+
+struct SpeedrunEntry {
+    std::string id;
+    std::string game;
+    std::string category = "Any%";
+    std::string runner;
+    std::string country = "BR";
+    uint64_t time_ms = 0;
+    std::string recorded_at;
+    std::string notes;
+};
+
+struct SpeedrunTimerState {
+    bool running = false;
+    uint64_t accumulated_ms = 0;
+    std::chrono::steady_clock::time_point started_at{};
+    std::vector<uint64_t> splits_ms;
+
+    uint64_t elapsed_ms() const {
+        if (!running) {
+            return accumulated_ms;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - started_at).count();
+        return accumulated_ms + (delta > 0 ? static_cast<uint64_t>(delta) : 0ULL);
+    }
+
+    void start() {
+        if (!running) {
+            started_at = std::chrono::steady_clock::now();
+            running = true;
+        }
+    }
+
+    void pause() {
+        if (running) {
+            accumulated_ms = elapsed_ms();
+            running = false;
+        }
+    }
+
+    void reset() {
+        running = false;
+        accumulated_ms = 0;
+        splits_ms.clear();
+    }
+
+    void split() {
+        if (running) {
+            splits_ms.push_back(elapsed_ms());
+        }
+    }
+};
+
 struct LobbyState {
     bool connected = false;
     std::string current_room = "SNES (bsnes) - Main Lobby";
     std::string status_banner = "Preview Mode";
+    MainTab active_tab = MainTab::Lobby;
 
     UserProfile profile;
     ModalType active_modal = ModalType::None;
@@ -198,6 +303,32 @@ struct LobbyState {
     bool rompack_busy = false;
     std::string rompack_status;
     int rompack_sync_rev = 0;
+
+    // Local Speedrun MVP state
+    std::vector<SpeedrunEntry> speedruns;
+    std::vector<SpeedrunEntry> speedruns_global;
+    int speedrun_board_scope = 1; // 0: Local, 1: Global (online best per player)
+    SpeedrunTimerState speedrun_timer;
+    bool speedrun_auto_start = true;
+    int speedrun_category_idx = 0; // 0: Any%, 1: 100%, 2: Warpless, 3: All Stages, 4: Custom
+    char speedrun_custom_category[64] = {};
+    char speedrun_game_filter[128] = {};
+    int speedrun_cat_filter_idx = 0; // 0: All, 1: Any%, 2: 100%, 3: Warpless, 4: All Stages
+    char speedrun_manual_time[32] = {};
+    char speedrun_notes[128] = {};
+    std::string speedrun_feedback;
+    bool speedrun_feedback_error = false;
+    std::string speedrun_active_game;
+    bool speedrun_save_prompt_open = false;
+    std::string speedrun_save_prompt_game;
+    uint64_t speedrun_save_prompt_ms = 0;
+
+    // King of the Hill (KOTH) Online Arcade state
+    std::vector<KothRoomSummary> koth_rooms;
+    KothRoomState koth_room;
+    int koth_create_delay = 0;
+    int koth_create_mode_idx = 0; // 0: P2P, 1: RELAY
+    int koth_create_max_players = 16;
 
     static LobbyState create_preview_state() {
         LobbyState s;

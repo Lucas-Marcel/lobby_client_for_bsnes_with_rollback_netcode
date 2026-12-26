@@ -67,6 +67,11 @@ private:
     netcode::RomPackSync m_rompack_sync;
     bool m_update_prompted = false;
     void* m_active_emu_process = nullptr;
+    void* m_offline_emu_process = nullptr;
+    bool m_offline_emu_speedrun_active = false;
+    bool m_sr_f9_was_down = false;
+    bool m_sr_f10_was_down = false;
+    bool m_sr_f11_was_down = false;
     std::unique_ptr<CoreHost> m_core;
     std::unique_ptr<RollbackSession> m_netcode;
 };

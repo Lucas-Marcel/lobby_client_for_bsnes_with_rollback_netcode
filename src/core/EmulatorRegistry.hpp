@@ -62,7 +62,13 @@ public:
     void invalidate_rom_cache(const std::string& emu_id = "") const;
 
     /// Launches an emulator process offline with the selected ROM.
-    bool launch_offline(const EmulatorConfig& cfg, const std::string& rom_path, std::string& out_error) const;
+    /// If `out_process_handle` is non-null on Windows, receives the spawned process HANDLE.
+    bool launch_offline(
+        const EmulatorConfig& cfg,
+        const std::string& rom_path,
+        std::string& out_error,
+        void** out_process_handle = nullptr
+    ) const;
 
     /// Launches an emulator process in netplay host/join mode.
     /// If `out_process_handle` is non-null on Windows, receives the spawned process HANDLE.

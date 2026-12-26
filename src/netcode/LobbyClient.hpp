@@ -68,6 +68,15 @@ public:
     void send_profile_update(const ui::LobbyState& state);
     void send_match_chat(const std::string& text);
     void send_match_finish();
+    void send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash = "");
+    void send_koth_join(const std::string& room_id);
+    void send_koth_leave();
+    void send_koth_skip();
+    void send_koth_start(int delay_frames = -1);
+    void send_koth_report(const std::string& winner, bool host_override = false);
+    void send_koth_chat(const std::string& text);
+    void send_speedrun_submit(const ui::SpeedrunEntry& entry);
+    void send_speedrun_list();
 
     /// Sends a UDP STUN_PROBE:<id> packet to the lobby server's UDP port (7000)
     /// so the server learns our NAT-mapped public IP and port.

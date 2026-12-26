@@ -486,6 +486,85 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             h.rom_hash     = item.value("rom_hash", "");
             state.open_hosts.push_back(std::move(h));
         }
+    } else if (type == "KOTH_ROOMS" && msg.contains("rooms") && msg["rooms"].is_array()) {
+        state.koth_rooms.clear();
+        for (const auto& item : msg["rooms"]) {
+            ui::KothRoomSummary r;
+            r.id           = item.value("id", "");
+            r.host_id      = item.value("host_id", "");
+            r.host_name    = item.value("host_name", "Host");
+            r.game         = item.value("game", "");
+            r.emulator     = item.value("emulator", "bsnes");
+            r.mode         = item.value("mode", "P2P");
+            r.delay_frames = item.value("delay", 0);
+            r.max_players  = item.value("max_players", 16);
+            r.count        = item.value("count", 0);
+            r.king_name    = item.value("king_name", "");
+            r.win_streak   = item.value("win_streak", 0);
+            r.in_match     = item.value("in_match", false);
+            r.rom_hash     = item.value("rom_hash", "");
+            state.koth_rooms.push_back(std::move(r));
+        }
+    } else if (type == "KOTH_STATE") {
+        const bool active = msg.value("active", false);
+        if (!active) {
+            state.koth_room = ui::KothRoomState{};
+        } else {
+            const std::string prev_id = state.koth_room.id;
+            state.koth_room.active       = true;
+            state.koth_room.id           = msg.value("id", "");
+            state.koth_room.host_id      = msg.value("host_id", "");
+            state.koth_room.game         = msg.value("game", "");
+            state.koth_room.emulator     = msg.value("emulator", "bsnes");
+            state.koth_room.mode         = msg.value("mode", "P2P");
+            state.koth_room.delay_frames = msg.value("delay", 0);
+            state.koth_room.max_players  = msg.value("max_players", 16);
+            state.koth_room.rom_hash     = msg.value("rom_hash", "");
+            state.koth_room.win_streak   = msg.value("win_streak", 0);
+            state.koth_room.in_match     = msg.value("in_match", false);
+            state.koth_room.p1_report    = msg.value("p1_report", "");
+            state.koth_room.p2_report    = msg.value("p2_report", "");
+            if (prev_id != state.koth_room.id) {
+                state.koth_room.chat_messages.clear();
+            }
+            state.koth_room.members.clear();
+            if (msg.contains("members") && msg["members"].is_array()) {
+                for (const auto& m : msg["members"]) {
+                    ui::KothMember km;
+                    km.id         = m.value("id", "");
+                    km.name       = m.value("name", "Player");
+                    km.country    = m.value("country", "BR");
+                    km.avatar_idx = m.value("avatar", 0);
+                    km.ping_ms    = m.value("ping_ms", 0);
+                    km.status     = m.value("status", "AVAILABLE");
+                    state.koth_room.members.push_back(std::move(km));
+                }
+            }
+        }
+    } else if (type == "KOTH_CHAT") {
+        const std::string sender = msg.value("sender", "System");
+        const std::string text   = msg.value("text", "");
+        const bool is_sys        = msg.value("is_system", false);
+        if (!text.empty()) {
+            state.koth_room.chat_messages.push_back({hhmm_now(), sender, text, is_sys});
+            state.koth_room.scroll_to_bottom = true;
+        }
+    } else if (type == "SPEEDRUN_BOARD" && msg.contains("entries") && msg["entries"].is_array()) {
+        state.speedruns_global.clear();
+        for (const auto& item : msg["entries"]) {
+            ui::SpeedrunEntry e;
+            e.id          = item.value("id", "");
+            e.game        = item.value("game", "");
+            e.category    = item.value("category", "Any%");
+            e.runner      = item.value("runner", "Player");
+            e.country     = item.value("country", "BR");
+            e.time_ms     = item.value("time_ms", static_cast<uint64_t>(0));
+            e.recorded_at = item.value("recorded_at", "");
+            e.notes       = item.value("notes", "");
+            if (!e.game.empty() && e.time_ms > 0) {
+                state.speedruns_global.push_back(std::move(e));
+            }
+        }
     } else if (type == "LIVE_MATCHES" && msg.contains("matches") && msg["matches"].is_array()) {
         state.live_matches.clear();
         for (const auto& item : msg["matches"]) {
@@ -683,6 +762,73 @@ void LobbyClient::send_match_chat(const std::string& text) {
 void LobbyClient::send_match_finish() {
     if (!m_connected) return;
     send_json_line(nlohmann::json({{"type", "MATCH_FINISH"}}).dump());
+}
+
+void LobbyClient::send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash) {
+    if (!m_connected || game.empty()) return;
+    send_json_line(nlohmann::json({
+        {"type", "KOTH_CREATE"},
+        {"game", game},
+        {"emulator", "bsnes"},
+        {"delay", delay},
+        {"mode", mode},
+        {"max_players", max_players},
+        {"rom_hash", rom_hash}
+    }).dump());
+}
+
+void LobbyClient::send_koth_join(const std::string& room_id) {
+    if (!m_connected || room_id.empty()) return;
+    send_json_line(nlohmann::json({{"type", "KOTH_JOIN"}, {"room_id", room_id}}).dump());
+}
+
+void LobbyClient::send_koth_leave() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "KOTH_LEAVE"}}).dump());
+}
+
+void LobbyClient::send_koth_skip() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "KOTH_SKIP"}}).dump());
+}
+
+void LobbyClient::send_koth_start(int delay_frames) {
+    if (!m_connected) return;
+    nlohmann::json j = {{"type", "KOTH_START"}};
+    if (delay_frames >= 0) j["delay"] = delay_frames;
+    send_json_line(j.dump());
+}
+
+void LobbyClient::send_koth_report(const std::string& winner, bool host_override) {
+    if (!m_connected || winner.empty()) return;
+    send_json_line(nlohmann::json({
+        {"type", "KOTH_REPORT"},
+        {"winner", winner},
+        {"override", host_override}
+    }).dump());
+}
+
+void LobbyClient::send_koth_chat(const std::string& text) {
+    if (!m_connected || text.empty()) return;
+    send_json_line(nlohmann::json({{"type", "KOTH_CHAT"}, {"text", text}}).dump());
+}
+
+void LobbyClient::send_speedrun_submit(const ui::SpeedrunEntry& entry) {
+    if (!m_connected || entry.game.empty() || entry.time_ms == 0) return;
+    send_json_line(nlohmann::json({
+        {"type", "SPEEDRUN_SUBMIT"},
+        {"id", entry.id},
+        {"game", entry.game},
+        {"category", entry.category},
+        {"country", entry.country},
+        {"time_ms", entry.time_ms},
+        {"notes", entry.notes}
+    }).dump());
+}
+
+void LobbyClient::send_speedrun_list() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "SPEEDRUN_LIST"}}).dump());
 }
 
 void LobbyClient::start_ping_worker() {

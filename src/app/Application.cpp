@@ -1,6 +1,9 @@
 #include "app/Application.hpp"
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -28,6 +31,7 @@
 #include <nlohmann/json.hpp>
 
 #include "core/AppVersion.hpp"
+#include "core/SpeedrunStore.hpp"
 #include "ui/I18n.hpp"
 #include "ui/LobbyView.hpp"
 #include "ui/Modals.hpp"
@@ -313,6 +317,7 @@ bool Application::init(const std::string& title, int width, int height) {
     }
 
     load_persisted_profile(m_lobby);
+    core::load_speedruns(m_lobby.speedruns);
     ui::apply_imgui_theme(ui::get_theme(m_lobby.profile.theme_idx));
 
     ImGui_ImplSDL2_InitForSDLRenderer(m_window, m_renderer);
@@ -390,7 +395,7 @@ bool Application::init(const std::string& title, int width, int height) {
             sockaddr_in dst{};
             dst.sin_family = AF_INET;
             dst.sin_port = htons(static_cast<u_short>(m_chat_bsnes_port));
-            inet_pton(AF_INET, "127.0.0.1", &dst.sin_addr);
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             const std::string line = sender + ": " + text;
             sendto(
                 static_cast<SOCKET>(m_chat_bridge_sock),
@@ -413,7 +418,7 @@ bool Application::init(const std::string& title, int width, int height) {
             sockaddr_in dst{};
             dst.sin_family = AF_INET;
             dst.sin_port = htons(static_cast<u_short>(m_chat_bsnes_port));
-            inet_pton(AF_INET, "127.0.0.1", &dst.sin_addr);
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             const std::string line = "SYS_DISCONNECT:" + reason;
             sendto(
                 static_cast<SOCKET>(m_chat_bridge_sock),
@@ -606,6 +611,73 @@ void Application::update(double /*dt_seconds*/) {
         m_lobby_client.send_status(m_lobby.profile.available);
         push_system_chat("Emulator exited — returned to lobby.");
     }
+    if (core::EmulatorRegistry::poll_process_exited(m_offline_emu_process)) {
+        if (m_offline_emu_speedrun_active) {
+            const uint64_t run_ms = m_lobby.speedrun_timer.elapsed_ms();
+            if (m_lobby.speedrun_timer.running) {
+                m_lobby.speedrun_timer.pause();
+            }
+            if (run_ms > 0 && !m_lobby.speedrun_active_game.empty()) {
+                m_lobby.speedrun_save_prompt_game = m_lobby.speedrun_active_game;
+                m_lobby.speedrun_save_prompt_ms = run_ms;
+                m_lobby.speedrun_save_prompt_open = true;
+                m_lobby.active_tab = ui::MainTab::Speedrun;
+                push_system_chat("Speedrun finished/paused at " + core::format_run_time_ms(run_ms) + " — confirm save in Speedrun tab.");
+            }
+        }
+        m_offline_emu_speedrun_active = false;
+    }
+#ifdef _WIN32
+    if (m_offline_emu_process != nullptr || m_lobby.speedrun_timer.running) {
+        const bool f9_down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+        const bool f10_down = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+        const bool f11_down = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+        if (f9_down && !m_sr_f9_was_down && m_lobby.speedrun_timer.running) {
+            m_lobby.speedrun_timer.split();
+        }
+        if (f10_down && !m_sr_f10_was_down) {
+            if (m_lobby.speedrun_timer.running) {
+                m_lobby.speedrun_timer.pause();
+            } else if (m_lobby.speedrun_timer.elapsed_ms() > 0) {
+                m_lobby.speedrun_timer.start();
+            }
+        }
+        if (f11_down && !m_sr_f11_was_down && m_lobby.speedrun_timer.elapsed_ms() > 0 && !m_lobby.speedrun_active_game.empty()) {
+            m_lobby.speedrun_timer.pause();
+            const uint64_t save_ms = m_lobby.speedrun_timer.elapsed_ms();
+            static const char* const kCats[] = {"Any%", "100%", "Warpless", "All Stages"};
+            std::string cat = "Any%";
+            if (m_lobby.speedrun_category_idx >= 0 && m_lobby.speedrun_category_idx < 4) {
+                cat = kCats[m_lobby.speedrun_category_idx];
+            } else if (m_lobby.speedrun_custom_category[0] != '\0') {
+                cat = m_lobby.speedrun_custom_category;
+            }
+            ui::SpeedrunEntry entry;
+            entry.id = core::generate_speedrun_id();
+            entry.game = m_lobby.speedrun_active_game;
+            entry.category = cat;
+            entry.runner = m_lobby.profile.nickname.empty() ? std::string("Player") : m_lobby.profile.nickname;
+            entry.country = m_lobby.profile.country.empty() ? std::string("BR") : m_lobby.profile.country;
+            entry.time_ms = save_ms;
+            entry.recorded_at = core::current_timestamp_str();
+            entry.notes = m_lobby.speedrun_notes;
+            m_lobby.speedruns.push_back(entry);
+            core::save_speedruns(m_lobby.speedruns);
+            m_lobby_client.send_speedrun_submit(entry);
+            m_lobby.speedrun_feedback = "Saved: " + core::format_run_time_ms(save_ms) + " (" + cat + ")";
+            m_lobby.speedrun_feedback_error = false;
+            m_offline_emu_speedrun_active = false;
+            push_system_chat("Speedrun saved (" + m_lobby.speedrun_active_game + " " + cat + "): " + core::format_run_time_ms(save_ms));
+        }
+        m_sr_f9_was_down = f9_down;
+        m_sr_f10_was_down = f10_down;
+        m_sr_f11_was_down = f11_down;
+    } else {
+        m_sr_f9_was_down = false;
+        m_sr_f10_was_down = false;
+        m_sr_f11_was_down = false;
+    }
+#endif
     if (m_netcode && m_core && m_netcode->is_active()) {
         m_netcode->advance_frame(*m_core, 0);
     }
@@ -649,8 +721,29 @@ void Application::render() {
             return;
         }
         std::string err;
-        if (m_emulators.launch_offline(*cfg, rom_path, err)) {
-            push_system_chat("Launched bsnes (" + game_name + ").");
+        void* spawned = nullptr;
+        if (m_emulators.launch_offline(*cfg, rom_path, err, &spawned)) {
+            if (m_offline_emu_process) {
+                core::EmulatorRegistry::poll_process_exited(m_offline_emu_process);
+#ifdef _WIN32
+                if (m_offline_emu_process) {
+                    CloseHandle(static_cast<HANDLE>(m_offline_emu_process));
+                    m_offline_emu_process = nullptr;
+                }
+#endif
+            }
+            m_offline_emu_process = spawned;
+            if (m_lobby.speedrun_auto_start) {
+                m_lobby.speedrun_active_game = std::filesystem::path(game_name).stem().string();
+                m_lobby.speedrun_save_prompt_open = false;
+                m_lobby.speedrun_timer.reset();
+                m_lobby.speedrun_timer.start();
+                m_offline_emu_speedrun_active = true;
+                push_system_chat("Launched bsnes (" + game_name + ") — speedrun timer started.");
+            } else {
+                m_offline_emu_speedrun_active = false;
+                push_system_chat("Launched bsnes (" + game_name + ").");
+            }
         } else {
             push_system_chat("Launch failed: " + err);
         }
@@ -790,6 +883,50 @@ void Application::render() {
             m_rompack_sync.start_sync(cfg->roms_dir, true);
             push_system_chat("Checking ROM pack for updates...");
         }
+    };
+    lobby_cb.on_save_speedruns = [this]() {
+        core::save_speedruns(m_lobby.speedruns);
+    };
+    lobby_cb.on_submit_speedrun = [this](const ui::SpeedrunEntry& entry) {
+        m_lobby_client.send_speedrun_submit(entry);
+    };
+    lobby_cb.on_refresh_speedruns = [this]() {
+        m_lobby_client.send_speedrun_list();
+    };
+    lobby_cb.on_koth_create = [this, ensure_up_to_date](const std::string& game, const std::string& /*rom_path*/, int delay, const std::string& mode, int max_players) {
+        if (!ensure_up_to_date()) return;
+        std::string rhash;
+        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+            rhash = m_emulators.compute_rom_hash(*cfg, game);
+        }
+        m_lobby_client.send_koth_create(game, delay, mode, max_players, rhash);
+    };
+    lobby_cb.on_koth_join = [this, ensure_up_to_date](const ui::KothRoomSummary& room) {
+        if (!ensure_up_to_date()) return;
+        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+            std::string reason;
+            if (!m_emulators.is_rom_compatible(*cfg, room.game, &reason, room.rom_hash)) {
+                push_system_chat("Cannot join KOTH room: " + reason);
+                return;
+            }
+        }
+        m_lobby_client.send_koth_join(room.id);
+    };
+    lobby_cb.on_koth_leave = [this]() {
+        m_lobby_client.send_koth_leave();
+    };
+    lobby_cb.on_koth_skip = [this]() {
+        m_lobby_client.send_koth_skip();
+    };
+    lobby_cb.on_koth_start = [this, ensure_up_to_date]() {
+        if (!ensure_up_to_date()) return;
+        m_lobby_client.send_koth_start();
+    };
+    lobby_cb.on_koth_report = [this](const std::string& winner, bool host_override) {
+        m_lobby_client.send_koth_report(winner, host_override);
+    };
+    lobby_cb.on_koth_chat = [this](const std::string& text) {
+        m_lobby_client.send_koth_chat(text);
     };
 
     ui::ModalCallbacks modal_cb;
@@ -939,7 +1076,7 @@ void Application::open_chat_bridge(int local_port) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(static_cast<u_short>(local_port + 21));
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
         m_chat_bridge_sock = static_cast<uintptr_t>(s);
         m_chat_bsnes_port = local_port + 20;

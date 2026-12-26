@@ -34,6 +34,7 @@ add_executable(rollback_client WIN32
     src/app/Application.cpp
     src/core/CoreHost.cpp
     src/core/EmulatorRegistry.cpp
+    src/core/SpeedrunStore.cpp
     src/netcode/AutoUpdater.cpp
     src/netcode/LobbyClient.cpp
     src/netcode/RollbackSession.cpp
@@ -43,6 +44,8 @@ add_executable(rollback_client WIN32
     src/ui/FileDialogs.cpp
     src/ui/LobbyView.cpp
     src/ui/Modals.cpp
+    src/ui/SpeedrunView.cpp
+    src/ui/KothView.cpp
 )
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/branding.cmake")

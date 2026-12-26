@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" (
     echo [ERROR] Inno Setup 6 not found at "%ISCC%"
     exit /b 1

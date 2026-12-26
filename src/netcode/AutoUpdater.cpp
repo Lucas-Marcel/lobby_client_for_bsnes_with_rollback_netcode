@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -256,7 +257,24 @@ bool AutoUpdater::apply_version_json(const std::string& json_str) {
     }
 }
 
+static bool has_no_autoupdate_marker() {
+#ifdef _WIN32
+    char exe_buf[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameA(nullptr, exe_buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        const auto marker = std::filesystem::path(exe_buf).parent_path() / "no_autoupdate.txt";
+        return std::filesystem::exists(marker);
+    }
+#endif
+    return std::filesystem::exists("no_autoupdate.txt");
+}
+
 void AutoUpdater::start_check(const std::string& server_host) {
+    if (has_no_autoupdate_marker()) {
+        m_skip_update.store(true);
+        m_state.store(static_cast<int>(UpdateState::UpToDate));
+        return;
+    }
     if (m_state.load() == static_cast<int>(UpdateState::Checking) ||
         m_state.load() == static_cast<int>(UpdateState::Downloading)) {
         return;
@@ -292,7 +310,7 @@ void AutoUpdater::start_check(const std::string& server_host) {
 }
 
 bool AutoUpdater::verify_latest_build(const std::string& server_host) {
-    if (m_skip_update.load()) return true;
+    if (has_no_autoupdate_marker() || m_skip_update.load()) return true;
     std::string body;
     if (http_get_raw(server_host, 7078, "/api/version", body, 2500)) {
         if (apply_version_json(body)) {

@@ -347,14 +347,19 @@ std::vector<std::string> EmulatorRegistry::scan_roms(const EmulatorConfig& cfg) 
     return cached;
 }
 
-bool EmulatorRegistry::launch_offline(const EmulatorConfig& cfg, const std::string& rom_path, std::string& out_error) const {
+bool EmulatorRegistry::launch_offline(
+    const EmulatorConfig& cfg,
+    const std::string& rom_path,
+    std::string& out_error,
+    void** out_process_handle
+) const {
     if (rom_path.empty()) {
-        return spawn_process(cfg.executable_path, "", out_error);
+        return spawn_process(cfg.executable_path, "", out_error, out_process_handle);
     }
     NetplayLaunchParams params;
     params.rom_path = rom_path;
     const std::string args = expand_args(cfg.offline_args, params);
-    return spawn_process(cfg.executable_path, args, out_error);
+    return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }
 
 bool EmulatorRegistry::launch_netplay(
