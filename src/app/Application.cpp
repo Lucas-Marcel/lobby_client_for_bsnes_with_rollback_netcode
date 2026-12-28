@@ -1235,7 +1235,7 @@ void Application::render() {
     };
     lobby_cb.on_accept_invite = [this, ensure_up_to_date](const ui::LobbyState::PendingInvite& invite) {
         if (!ensure_up_to_date()) return;
-        if (invite.mode == "KOTH" && !invite.room_id.empty()) {
+        if ((invite.mode == "KOTH" || invite.mode == "CREW") && !invite.room_id.empty()) {
             m_lobby_client.send_koth_join(invite.room_id);
             m_lobby.active_tab = ui::MainTab::Koth;
         } else if (!invite.game.empty()) {

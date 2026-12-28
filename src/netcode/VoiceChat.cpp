@@ -24,7 +24,6 @@ constexpr int kSampleRate = 16000;
 constexpr int kFrameSamples = 320;      // 20 ms at 16 kHz mono
 constexpr size_t kPrebufferSamples = kFrameSamples * 4;  // 80 ms jitter buffer (smooth, no robotic stutter)
 constexpr size_t kMaxQueueSamples = kFrameSamples * 16;  // 320 ms max cap
-constexpr float kOpenMicRmsThreshold = 260.0f;
 
 std::string normalize_room_key(const std::string& raw) {
     std::string out;
@@ -226,6 +225,9 @@ bool VoiceChat::start(
     }
 
     m_transmitting.store(false);
+    m_was_sending = false;
+    m_hp_prev_in = 0.0f;
+    m_hp_prev_out = 0.0f;
     m_active.store(true);
     send_packet(1, nullptr, 0); // initial join/keepalive
     m_worker = std::thread(&VoiceChat::worker_loop, this);
@@ -390,16 +392,10 @@ void VoiceChat::process_capture() {
     }
 
     const bool muted = m_mic_muted.load() || m_deafened.load();
-    const bool ptt = m_ptt_mode.load();
-    const bool ptt_down = ptt && is_ptt_key_held(m_ptt_vk.load());
+    const bool ptt_down = is_ptt_key_held(m_ptt_vk.load());
 
-    static bool was_sending = false;
-    static std::chrono::steady_clock::time_point last_voice_at{};
     // 1-pole 80 Hz high-pass filter state (cuts desk rumble, AC hum, and mic plosives)
-    static float hp_prev_in = 0.0f;
-    static float hp_prev_out = 0.0f;
     constexpr float kHpAlpha = 0.969f; // ~80 Hz cutoff at 16 kHz
-    const auto now = std::chrono::steady_clock::now();
 
     bool sent_any = false;
     float peak_level = 0.0f;
@@ -408,9 +404,9 @@ void VoiceChat::process_capture() {
         double sum_sq = 0.0;
         for (int i = 0; i < kFrameSamples; ++i) {
             const float x = static_cast<float>(m_capture_accum[static_cast<size_t>(i)]);
-            const float y = kHpAlpha * (hp_prev_out + x - hp_prev_in);
-            hp_prev_in = x;
-            hp_prev_out = y;
+            const float y = kHpAlpha * (m_hp_prev_out + x - m_hp_prev_in);
+            m_hp_prev_in = x;
+            m_hp_prev_out = y;
             // Gentle soft limiter (tanh) so loud voices never clip or crackle
             const float norm = std::tanh(y / 28000.0f) * 28000.0f;
             const int16_t s = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(norm)), -32768, 32767));
@@ -421,17 +417,11 @@ void VoiceChat::process_capture() {
         const float lvl = std::clamp(rms / 4500.0f, 0.0f, 1.0f);
         if (lvl > peak_level) peak_level = lvl;
 
-        if (rms >= kOpenMicRmsThreshold) {
-            last_voice_at = now;
-        }
-        const bool open_mic_active =
-            last_voice_at.time_since_epoch().count() != 0 &&
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - last_voice_at).count() <= 250;
-        const bool should_send = !muted && (ptt ? ptt_down : open_mic_active);
+        const bool should_send = !muted && ptt_down;
 
         if (should_send) {
             // Only apply a gentle 5 ms ramp on the FIRST frame of a new burst (not every packet!)
-            if (!was_sending) {
+            if (!m_was_sending) {
                 constexpr int kFadeSamples = 80;
                 for (int i = 0; i < kFadeSamples; ++i) {
                     const float gain = static_cast<float>(i + 1) / static_cast<float>(kFadeSamples);
@@ -440,9 +430,9 @@ void VoiceChat::process_capture() {
             }
             send_packet(2, reinterpret_cast<const uint8_t*>(frame_pcm), sizeof(frame_pcm));
             sent_any = true;
-            was_sending = true;
+            m_was_sending = true;
         } else {
-            was_sending = false;
+            m_was_sending = false;
         }
         m_capture_accum.erase(m_capture_accum.begin(), m_capture_accum.begin() + kFrameSamples);
     }

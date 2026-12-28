@@ -37,14 +37,12 @@ public:
     bool is_transmitting() const { return m_transmitting.load(); }
     bool is_mic_muted() const { return m_mic_muted.load(); }
     bool is_deafened() const { return m_deafened.load(); }
-    bool is_ptt_mode() const { return m_ptt_mode.load(); }
     float volume() const { return m_volume.load(); }
     float mic_level() const { return m_mic_level.load(); }
     std::string room_key() const;
 
     void set_mic_muted(bool muted) { m_mic_muted.store(muted); }
     void set_deafened(bool deafened) { m_deafened.store(deafened); }
-    void set_ptt_mode(bool ptt) { m_ptt_mode.store(ptt); }
     void set_ptt_vk(int vk) { m_ptt_vk.store(vk > 0 ? vk : 'V'); }
     void set_volume(float vol);
     void set_devices(const std::string& input_dev, const std::string& output_dev);
@@ -76,7 +74,6 @@ private:
     std::atomic<bool> m_transmitting{false};
     std::atomic<bool> m_mic_muted{false};
     std::atomic<bool> m_deafened{false};
-    std::atomic<bool> m_ptt_mode{true}; // Push-to-talk (V) by default so no surprise hot mic
     std::atomic<int> m_ptt_vk{'V'};
     std::atomic<float> m_volume{1.0f};
     std::atomic<float> m_mic_level{0.0f};
@@ -97,6 +94,9 @@ private:
     uint32_t m_playback_dev = 0;
     uintptr_t m_sock = ~static_cast<uintptr_t>(0);
     std::vector<uint8_t> m_dst_addr_storage;
+    bool m_was_sending = false;
+    float m_hp_prev_in = 0.0f;
+    float m_hp_prev_out = 0.0f;
 };
 
 } // namespace client::netcode

@@ -80,6 +80,65 @@ bool icon_button(
     return clicked;
 }
 
+bool help_icon_button(
+    const char* id,
+    const char* label,
+    const char* tooltip,
+    const ThemePalette& theme,
+    bool active = false,
+    float ui_scale = 1.0f
+) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 icon_sz(std::round(48.0f * ui_scale), std::round(48.0f * ui_scale));
+    const ImVec2 hit_sz(std::round(76.0f * ui_scale), std::round(68.0f * ui_scale));
+    const bool clicked = ImGui::InvisibleButton(id, hit_sz);
+    const bool hovered = ImGui::IsItemHovered();
+
+    const float icon_x = p0.x + (hit_sz.x - icon_sz.x) * 0.5f;
+    const float icon_y = p0.y + 2.0f * ui_scale;
+    if (active || hovered) {
+        const ImU32 bg = active ? to_imu32(theme.sel_bg) : to_imu32(theme.hover_bg);
+        const ImVec2 hl0(icon_x - 4.0f * ui_scale, icon_y - 2.0f * ui_scale);
+        const ImVec2 hl1(icon_x + icon_sz.x + 4.0f * ui_scale, icon_y + icon_sz.y + 2.0f * ui_scale);
+        dl->AddRectFilled(hl0, hl1, bg, 8.0f * ui_scale);
+        dl->AddRect(hl0, hl1, to_imu32(theme.accent), 8.0f * ui_scale);
+    }
+
+    const ImVec2 center(icon_x + icon_sz.x * 0.5f, icon_y + icon_sz.y * 0.5f);
+    const float radius = std::round(17.0f * ui_scale);
+    const ImU32 circle_fill = (active || hovered) ? to_imu32(theme.accent) : IM_COL32(45, 52, 64, 230);
+    const ImU32 circle_border = (active || hovered) ? IM_COL32(255, 255, 255, 210) : to_imu32(theme.accent);
+    dl->AddCircleFilled(center, radius, circle_fill, 28);
+    dl->AddCircle(center, radius, circle_border, 28, std::max(1.5f, 2.0f * ui_scale));
+
+    const float q_font_sz = std::round(22.0f * ui_scale);
+    ImFont* font = ImGui::GetFont();
+    const ImVec2 qs = font->CalcTextSizeA(q_font_sz, FLT_MAX, 0.0f, "?");
+    dl->AddText(
+        font,
+        q_font_sz,
+        ImVec2(center.x - qs.x * 0.5f, center.y - qs.y * 0.5f),
+        (active || hovered) ? IM_COL32(18, 22, 28, 255) : IM_COL32(240, 244, 250, 255),
+        "?"
+    );
+
+    if (label && label[0] != '\0') {
+        const ImVec2 ts = ImGui::CalcTextSize(label);
+        const ImU32 txt_col = (active || hovered) ? to_imu32(theme.text) : to_imu32(theme.sub);
+        dl->AddText(
+            ImVec2(p0.x + (hit_sz.x - ts.x) * 0.5f, p0.y + std::round(52.0f * ui_scale)),
+            txt_col,
+            label
+        );
+    }
+
+    if (hovered && tooltip && tooltip[0] != '\0') {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    return clicked;
+}
+
 bool carousel_arrow_button(const char* id, ImVec2 size, bool left, const TextureAtlas& atlas, const ThemePalette& theme) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -255,6 +314,11 @@ void draw_player_row(
                     }
                     state.active_modal = ModalType::ChallengePlayer;
                 }
+                if (ImGui::MenuItem(tr(lang, "Send DM", "Enviar DM", "Enviar DM"))) {
+                    state.dm_target_name = player.name;
+                    state.dm_scroll_to_bottom = true;
+                    state.active_tab = MainTab::Friends;
+                }
                 ImGui::EndPopup();
             }
             if (hovered) {
@@ -391,7 +455,7 @@ void render_lobby_dashboard(
     const int kTargetCards = (total_w >= 1200.0f) ? 6 : (total_w >= 920.0f ? 4 : 3);
     const float icon_btn_w = std::round(84.0f * ui_scale);
     const float icon_btn_gap = std::round(14.0f * ui_scale);
-    const float icons_row_w = 4.0f * icon_btn_w + 3.0f * icon_btn_gap;
+    const float icons_row_w = 5.0f * icon_btn_w + 4.0f * icon_btn_gap;
     const float icons_block_w = icons_row_w + std::round(16.0f * ui_scale);
     const float host_col_w = std::round(156.0f * ui_scale);
     const float arrow_w = std::round(28.0f * ui_scale);
@@ -403,7 +467,7 @@ void render_lobby_dashboard(
     const bool show_top_carousel = (state.active_tab == MainTab::Lobby);
     const float top_bar_h = show_top_carousel
         ? std::max(std::round(204.0f * ui_scale), row_h + std::round(24.0f * ui_scale))
-        : std::round(142.0f * ui_scale);
+        : std::round(146.0f * ui_scale);
 
     // Scan SNES ROMs for the roulette
     struct RomCardItem {
@@ -474,18 +538,18 @@ void render_lobby_dashboard(
     );
     {
         // Left block: bsnes logo + Rollback Netcode banner side-by-side above 4 icons, Search bar at bottom
-        ImGui::SetCursorPos(ImVec2(std::round(12.0f * ui_scale), std::round(6.0f * ui_scale)));
+        ImGui::SetCursorPos(ImVec2(std::round(14.0f * ui_scale), std::round(10.0f * ui_scale)));
         ImGui::BeginGroup();
         {
             if (atlas.brand_wordmark) {
                 const float logo_top_y = ImGui::GetCursorPosY();
-                const float wm_h = std::round(48.0f * ui_scale);
+                const float wm_h = std::round(44.0f * ui_scale);
                 const float wm_w = std::round(wm_h * (380.0f / 72.0f));
                 ImGui::Image(
                     reinterpret_cast<ImTextureID>(atlas.brand_wordmark),
                     ImVec2(wm_w, wm_h)
                 );
-                ImGui::SetCursorPosY(logo_top_y + wm_h + std::round(2.0f * ui_scale));
+                ImGui::SetCursorPosY(logo_top_y + wm_h + std::round(4.0f * ui_scale));
             } else if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
                 const float logo_top_y = ImGui::GetCursorPosY();
                 const float bs_w = std::round(static_cast<float>(atlas.logo_bsnes_w) * ui_scale);
@@ -537,6 +601,10 @@ void render_lobby_dashboard(
                     std::system(cmd.c_str());
 #endif
                 }
+            }
+            ImGui::SameLine(0.0f, icon_btn_gap);
+            if (help_icon_button("##btn_guide", tr(lang, "Guide", "Guia", "Guía"), tr(lang, "Quick Guide & Shortcuts", "Guia Rápido e Atalhos", "Guía Rápida y Atajos"), theme, state.active_modal == ModalType::QuickGuide, ui_scale)) {
+                state.active_modal = ModalType::QuickGuide;
             }
 
             if (show_top_carousel) {
@@ -1015,11 +1083,12 @@ void render_lobby_dashboard(
     {
         ImDrawList* tdl = ImGui::GetWindowDrawList();
         const float tab_h = std::max(24.0f, std::round(28.0f * ui_scale));
-        const float tab_w = std::round(132.0f * ui_scale);
-        const float tab_gap = std::round(6.0f * ui_scale);
+        const float tab_gap = std::round(5.0f * ui_scale);
 
         auto draw_tab_pill = [&](const char* id, const char* label, MainTab tab) {
             const bool active = (state.active_tab == tab);
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            const float tab_w = std::max(std::round(64.0f * ui_scale), ts.x + std::round(20.0f * ui_scale));
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton(id, ImVec2(tab_w, tab_h))) {
                 state.active_tab = tab;
@@ -1039,7 +1108,6 @@ void render_lobby_dashboard(
                 0,
                 active ? 1.8f : 1.0f
             );
-            const ImVec2 ts = ImGui::CalcTextSize(label);
             tdl->AddText(
                 ImVec2(p0.x + (tab_w - ts.x) * 0.5f, p0.y + (tab_h - ts.y) * 0.5f - 1.0f),
                 active ? to_imu32(theme.accent) : (hov ? to_imu32(theme.text) : to_imu32(theme.sub)),
@@ -1062,11 +1130,21 @@ void render_lobby_dashboard(
         ImGui::SameLine(0.0f, tab_gap);
         char koth_label[64];
         if (!state.koth_rooms.empty()) {
-            std::snprintf(koth_label, sizeof(koth_label), "KOTH (%zu)", state.koth_rooms.size());
+            std::snprintf(koth_label, sizeof(koth_label), "KOTH / Crew (%zu)", state.koth_rooms.size());
         } else {
-            std::snprintf(koth_label, sizeof(koth_label), "KOTH");
+            std::snprintf(koth_label, sizeof(koth_label), "KOTH / Crew");
         }
         draw_tab_pill("##MainTabKoth", koth_label, MainTab::Koth);
+        ImGui::SameLine(0.0f, tab_gap);
+        char tn_label[64];
+        if (!state.tournaments.empty()) {
+            std::snprintf(tn_label, sizeof(tn_label), "%s (%zu)",
+                tr(lang, "Tourneys", "Torneios", "Torneos"), state.tournaments.size());
+        } else {
+            std::snprintf(tn_label, sizeof(tn_label), "%s",
+                tr(lang, "Tourneys", "Torneios", "Torneos"));
+        }
+        draw_tab_pill("##MainTabTournaments", tn_label, MainTab::Tournaments);
         ImGui::SameLine(0.0f, tab_gap);
         auto is_translated_rom_path = [](const std::string& full_path) -> bool {
             std::string lp = full_path;
@@ -1109,6 +1187,22 @@ void render_lobby_dashboard(
                 tr(lang, "Translated", "Traduzidas", "Traducidas"));
         }
         draw_tab_pill("##MainTabTranslated", tr_label, MainTab::Translated);
+        ImGui::SameLine(0.0f, tab_gap);
+        int total_dm_unread = 0;
+        for (const auto& kv : state.dm_threads) {
+            total_dm_unread += kv.second.unread_count;
+        }
+        char fr_label[64];
+        if (total_dm_unread > 0) {
+            std::snprintf(fr_label, sizeof(fr_label), "%s (%d)",
+                tr(lang, "Friends", "Amigos", "Amigos"), total_dm_unread);
+        } else {
+            std::snprintf(fr_label, sizeof(fr_label), "%s",
+                tr(lang, "Friends", "Amigos", "Amigos"));
+        }
+        draw_tab_pill("##MainTabFriends", fr_label, MainTab::Friends);
+        ImGui::SameLine(0.0f, tab_gap);
+        draw_tab_pill("##MainTabRankings", tr(lang, "Rankings", "Rankings", "Rankings"), MainTab::Rankings);
 
         if (state.speedrun_timer.running) {
             ImGui::SameLine(0.0f, std::round(10.0f * ui_scale));
@@ -1433,8 +1527,8 @@ void render_lobby_dashboard(
             ImGui::TextColored(theme.green, "| %s", tr(lang, "Speaking...", "Falando...", "Hablando..."));
         }
 
-        static char ptt_btn_buf[48];
-        if (state.voice.ptt_mode) {
+        static char ptt_lbl[32];
+        {
             const int vk = state.profile.voice_ptt_vk;
             const char* kname = "V";
             if (vk >= 'A' && vk <= 'Z') {
@@ -1444,11 +1538,8 @@ void render_lobby_dashboard(
                 kname = kch;
             } else if (vk == 0x12 || vk == 0xA4) kname = "Alt";
             else if (vk == 0x10 || vk == 0xA0) kname = "Shift";
-            std::snprintf(ptt_btn_buf, sizeof(ptt_btn_buf), "PTT (%s)##VPtt", kname);
+            std::snprintf(ptt_lbl, sizeof(ptt_lbl), "PTT: %s", kname);
         }
-        const char* ptt_lbl = state.voice.ptt_mode
-            ? ptt_btn_buf
-            : tr(lang, "Open Mic##VPtt", "Mic Aberto##VPtt", "Mic Abierto##VPtt");
         const char* mic_lbl = state.voice.mic_muted
             ? tr(lang, "Mic Off##VMic", "Mic Mudo##VMic", "Mic Mute##VMic")
             : tr(lang, "Mic On##VMic", "Mic On##VMic", "Mic On##VMic");
@@ -1460,7 +1551,7 @@ void render_lobby_dashboard(
         const float pad_x = ImGui::GetStyle().FramePadding.x * 2.0f;
         const float item_gap = ImGui::GetStyle().ItemSpacing.x;
         const float vol_w = std::round(86.0f * ui_scale);
-        const float ptt_w = ImGui::CalcTextSize(ptt_lbl, nullptr, true).x + pad_x;
+        const float ptt_w = ImGui::CalcTextSize(ptt_lbl).x + std::round(6.0f * ui_scale);
         const float mic_w = ImGui::CalcTextSize(mic_lbl, nullptr, true).x + pad_x;
         const float deaf_w = ImGui::CalcTextSize(deaf_lbl, nullptr, true).x + pad_x;
         const float leave_w = ImGui::CalcTextSize(leave_lbl, nullptr, true).x + pad_x;
@@ -1472,10 +1563,8 @@ void render_lobby_dashboard(
         } else {
             ImGui::SameLine();
         }
-        ImGui::SetCursorPosY(ctrl_y);
-        if (ImGui::SmallButton(ptt_lbl)) {
-            if (callbacks.on_voice_toggle_ptt) callbacks.on_voice_toggle_ptt(!state.voice.ptt_mode);
-        }
+        ImGui::SetCursorPosY(text_y);
+        ImGui::TextColored(state.voice.transmitting ? theme.green : theme.muted, "%s", ptt_lbl);
         ImGui::SameLine();
         ImGui::SetCursorPosY(ctrl_y);
         ImGui::PushStyleColor(ImGuiCol_Button, state.voice.mic_muted ? theme.red : theme.card_bg);
@@ -1668,6 +1757,150 @@ void render_lobby_dashboard(
         return false;
     };
 
+    // Post-Match 1v1 Result Report Banner (feeds Rankings)
+    if (state.post_match_report.active && !state.post_match_report.opponent.empty()) {
+        const float pm_h = std::max(std::round(42.0f * ui_scale), ImGui::GetTextLineHeight() + 16.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(theme.panel_bg.x, theme.panel_bg.y, theme.panel_bg.z, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.98f, 0.78f, 0.22f, 0.85f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7.0f);
+        if (ImGui::BeginChild("##PostMatchReportBanner", ImVec2(content_w, pm_h), true, ImGuiWindowFlags_NoScrollbar)) {
+            ImGui::SetCursorPosY((pm_h - ImGui::GetTextLineHeight()) * 0.5f);
+            ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "%s",
+                tr(lang, "MATCH RESULT:", "RESULTADO 1x1:", "RESULTADO 1x1:"));
+            ImGui::SameLine(0.0f, 6.0f);
+            const std::string gstem = state.post_match_report.game.empty()
+                ? "SNES"
+                : std::filesystem::path(state.post_match_report.game).stem().string();
+            ImGui::TextColored(theme.text, "%s vs %s", gstem.c_str(), state.post_match_report.opponent.c_str());
+
+            const char* w_lbl = tr(lang, "I Won##PmWin", "Eu Venci##PmWin", "Gane##PmWin");
+            const char* l_lbl = tr(lang, "Opponent Won##PmLose", "Oponente Venceu##PmLose", "Gano Rival##PmLose");
+            const char* s_lbl = tr(lang, "Skip##PmSkip", "Ignorar##PmSkip", "Omitir##PmSkip");
+            const float bw1 = ImGui::CalcTextSize("Eu Venci").x + 22.0f;
+            const float bw2 = ImGui::CalcTextSize("Oponente Venceu").x + 22.0f;
+            const float bw3 = ImGui::CalcTextSize("Ignorar").x + 20.0f;
+            const float rx = content_w - (bw1 + bw2 + bw3 + 28.0f);
+            if (rx > ImGui::GetCursorPosX() + 12.0f) {
+                ImGui::SameLine(rx);
+                ImGui::SetCursorPosY((pm_h - (ImGui::GetTextLineHeight() + 8.0f)) * 0.5f);
+                if (ImGui::Button(w_lbl, ImVec2(bw1, 0.0f))) {
+                    if (callbacks.on_report_1v1_result) {
+                        callbacks.on_report_1v1_result(gstem, state.profile.nickname, state.post_match_report.opponent);
+                    } else {
+                        state.post_match_report.active = false;
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Button(l_lbl, ImVec2(bw2, 0.0f))) {
+                    if (callbacks.on_report_1v1_result) {
+                        callbacks.on_report_1v1_result(gstem, state.post_match_report.opponent, state.profile.nickname);
+                    } else {
+                        state.post_match_report.active = false;
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Button(s_lbl, ImVec2(bw3, 0.0f))) {
+                    state.post_match_report.active = false;
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::Spacing();
+    }
+
+    // Incoming Invite Banner (1-click Accept / Dismiss)
+    if (state.pending_invite.active) {
+        const float inv_h = std::max(std::round(40.0f * ui_scale), ImGui::GetTextLineHeight() + 14.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(theme.accent.x * 0.22f, theme.accent.y * 0.22f, theme.accent.z * 0.22f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Border, theme.accent);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 7.0f);
+        if (ImGui::BeginChild("##PendingInviteBanner", ImVec2(content_w, inv_h), true, ImGuiWindowFlags_NoScrollbar)) {
+            ImGui::SetCursorPosY((inv_h - ImGui::GetTextLineHeight()) * 0.5f);
+            ImGui::TextColored(theme.accent, "%s", tr(lang, "INVITE:", "CONVITE:", "INVITACIÓN:"));
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::TextColored(theme.text, "%s - %s (%s)",
+                state.pending_invite.from_name.c_str(),
+                state.pending_invite.game.empty() ? "SNES" : state.pending_invite.game.c_str(),
+                state.pending_invite.mode.c_str());
+            const float btn_w = std::round(86.0f * ui_scale);
+            const float right_btn_x = content_w - (btn_w * 2.0f) - 18.0f;
+            if (right_btn_x > ImGui::GetCursorPosX() + 12.0f) {
+                ImGui::SameLine(right_btn_x);
+                ImGui::SetCursorPosY((inv_h - (ImGui::GetTextLineHeight() + 8.0f)) * 0.5f);
+                if (ImGui::Button(tr(lang, "Join##InvAcc", "Entrar##InvAcc", "Unirse##InvAcc"), ImVec2(btn_w, 0.0f))) {
+                    if (callbacks.on_accept_invite) {
+                        callbacks.on_accept_invite(state.pending_invite);
+                    } else {
+                        state.pending_invite.active = false;
+                    }
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ImGui::Button(tr(lang, "Ignore##InvIgn", "Ignorar##InvIgn", "Ignorar##InvIgn"), ImVec2(btn_w, 0.0f))) {
+                    state.pending_invite.active = false;
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::Spacing();
+    }
+
+    // Featured Arena Event Banner ("Jogo em Destaque") on Games / Translated tabs
+    if ((state.active_tab == MainTab::Channels || state.active_tab == MainTab::Translated)
+        && !state.channel_lobby_open
+        && state.featured_event.active
+        && !state.featured_event.game.empty()) {
+        const float ev_h = std::max(std::round(42.0f * ui_scale), ImGui::GetTextLineHeight() + 16.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(theme.panel_bg.x, theme.panel_bg.y, theme.panel_bg.z, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(theme.accent.x, theme.accent.y, theme.accent.z, 0.72f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        if (ImGui::BeginChild("##FeaturedEventBanner", ImVec2(content_w, ev_h), true, ImGuiWindowFlags_NoScrollbar)) {
+            const float text_y = (ev_h - ImGui::GetTextLineHeight()) * 0.5f;
+            ImGui::SetCursorPosY(text_y);
+            ImGui::TextColored(theme.accent, "[%s]", state.featured_event.title.empty()
+                ? tr(lang, "FEATURED", "DESTAQUE", "DESTACADO")
+                : state.featured_event.title.c_str());
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextColored(theme.text, "%s", state.featured_event.game.c_str());
+            if (!state.featured_event.schedule.empty()) {
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "%s", state.featured_event.schedule.c_str());
+            }
+            if (!state.featured_event.note.empty() && content_w > 780.0f) {
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextColored(theme.muted, "- %s", state.featured_event.note.c_str());
+            }
+            const char* go_lbl = tr(lang, "Play Now##FeatGo", "Jogar Agora##FeatGo", "Jugar Ahora##FeatGo");
+            const float go_w = ImGui::CalcTextSize(go_lbl).x + std::round(24.0f * ui_scale);
+            const float go_x = content_w - go_w - 12.0f;
+            if (go_x > ImGui::GetCursorPosX() + 10.0f) {
+                ImGui::SameLine(go_x);
+                ImGui::SetCursorPosY((ev_h - (ImGui::GetTextLineHeight() + 8.0f)) * 0.5f);
+                if (ImGui::Button(go_lbl, ImVec2(go_w, 0.0f))) {
+                    const std::string& fmode = state.featured_event.mode;
+                    if (fmode == "KOTH") {
+                        state.active_tab = MainTab::Koth;
+                    } else if (fmode == "SPEEDRUN") {
+                        state.active_tab = MainTab::Speedrun;
+                    } else if (fmode == "TRANSLATED") {
+                        state.active_tab = MainTab::Translated;
+                        std::snprintf(state.channel_search, sizeof(state.channel_search), "%s", state.featured_event.game.c_str());
+                    } else {
+                        state.active_tab = MainTab::Channels;
+                        std::snprintf(state.channel_search, sizeof(state.channel_search), "%s", state.featured_event.game.c_str());
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::Spacing();
+    }
+
     if ((state.active_tab == MainTab::Channels || state.active_tab == MainTab::Translated) && !state.channel_lobby_open) {
         const bool want_translated = (state.active_tab == MainTab::Translated);
         std::vector<ChannelRomItem> ch_items;
@@ -1686,6 +1919,502 @@ void render_lobby_dashboard(
         const std::string k_sel_title = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].title;
         const std::string k_sel_path = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].full_path;
         render_koth_view(state, k_sel_title, k_sel_path, atlas, theme, callbacks, ui_scale, gap, is_widescreen);
+    } else if (state.active_tab == MainTab::Tournaments) {
+        const float body_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        if (ImGui::BeginChild("##TournamentsRoot", ImVec2(content_w, body_h), true)) {
+            if (!state.tournament.active) {
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "TOURNAMENTS & BRACKETS", "TORNEIOS E CHAVES", "TORNEOS Y LLAVES"));
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // Create Tournament box
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
+                if (ImGui::BeginChild("##CreateTourneyBox", ImVec2(0.0f, 124.0f), true)) {
+                    ImGui::TextColored(theme.text, "%s", tr(lang, "Create Single-Elimination Tournament", "Criar Torneio Mata-Mata", "Crear Torneo Eliminacion Directa"));
+                    ImGui::Spacing();
+                    ImGui::SetNextItemWidth(std::clamp(content_w * 0.24f, 150.0f, 260.0f));
+                    ImGui::InputTextWithHint("##TnName", tr(lang, "Tournament name...", "Nome do torneio...", "Nombre del torneo..."), state.tourney_create_name, sizeof(state.tourney_create_name));
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::SetNextItemWidth(std::clamp(content_w * 0.24f, 160.0f, 280.0f));
+                    ImGui::InputTextWithHint("##TnGame", tr(lang, "Game (e.g. UMK3)...", "Jogo (ex: UMK3)...", "Juego (ej: UMK3)..."), state.tourney_create_game, sizeof(state.tourney_create_game));
+                    ImGui::SameLine(0.0f, 8.0f);
+                    static constexpr const char* kSizes[] = {"4 Players", "8 Players", "16 Players"};
+                    static constexpr int kSizeVals[] = {4, 8, 16};
+                    ImGui::SetNextItemWidth(115.0f);
+                    ImGui::Combo("##TnSize", &state.tourney_create_max_idx, kSizes, 3);
+                    ImGui::SameLine(0.0f, 8.0f);
+                    static constexpr const char* kModes[] = {"P2P", "RELAY"};
+                    ImGui::SetNextItemWidth(85.0f);
+                    ImGui::Combo("##TnMode", &state.tourney_create_mode_idx, kModes, 2);
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::SetNextItemWidth(80.0f);
+                    ImGui::SliderInt("Delay##TnDel", &state.tourney_create_delay, 0, 7);
+
+                    ImGui::Spacing();
+                    if (ImGui::Button(tr(lang, "Create Tournament##TnCreateBtn", "Criar Torneio##TnCreateBtn", "Crear Torneo##TnCreateBtn"), ImVec2(170.0f, 28.0f))) {
+                        const std::string tname = state.tourney_create_name[0] ? state.tourney_create_name : "Super Bbattle Cup";
+                        const std::string tgame = state.tourney_create_game[0] ? state.tourney_create_game : "Ultimate Mortal Kombat 3";
+                        const int max_p = kSizeVals[std::clamp(state.tourney_create_max_idx, 0, 2)];
+                        const std::string tmode = kModes[std::clamp(state.tourney_create_mode_idx, 0, 1)];
+                        if (callbacks.on_tourney_create) {
+                            callbacks.on_tourney_create(tname, tgame, max_p, state.tourney_create_delay, tmode);
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Spacing();
+
+                ImGui::TextColored(theme.accent, "%s (%zu)",
+                    tr(lang, "ACTIVE TOURNAMENTS", "TORNEIOS ATIVOS", "TORNEOS ACTIVOS"),
+                    state.tournaments.size());
+                ImGui::Spacing();
+
+                if (state.tournaments.empty()) {
+                    ImGui::TextColored(theme.muted, "%s", tr(lang,
+                        "No tournaments created yet. Create one above and invite players to fill the bracket!",
+                        "Nenhum torneio criado ainda. Crie um acima e convide a galera para fechar a chave!",
+                        "Aun no hay torneos creados. Crea uno arriba e invita jugadores!"));
+                } else {
+                    for (size_t i = 0; i < state.tournaments.size(); ++i) {
+                        const auto& t = state.tournaments[i];
+                        ImGui::PushID(static_cast<int>(15000 + i));
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
+                        if (ImGui::BeginChild("##TnRow", ImVec2(0.0f, 52.0f), true, ImGuiWindowFlags_NoScrollbar)) {
+                            ImGui::SetCursorPosY(14.0f);
+                            ImGui::TextColored(theme.text, "%s", t.name.c_str());
+                            ImGui::SameLine(0.0f, 10.0f);
+                            ImGui::TextColored(theme.sub, "- %s", t.game.c_str());
+                            ImGui::SameLine(0.0f, 10.0f);
+                            ImGui::TextColored(theme.accent, "[%d/%d]", t.count, t.max_players);
+                            ImGui::SameLine(0.0f, 10.0f);
+                            if (t.status == "FINISHED" && !t.champion.empty()) {
+                                ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "CHAMP: %s", t.champion.c_str());
+                            } else {
+                                ImGui::TextColored(t.status == "OPEN" ? theme.green : theme.accent, "%s", t.status.c_str());
+                            }
+                            const float bx = ImGui::GetWindowWidth() - 106.0f;
+                            if (bx > ImGui::GetCursorPosX() + 12.0f) {
+                                ImGui::SameLine(bx);
+                                ImGui::SetCursorPosY(10.0f);
+                                if (ImGui::Button(t.status == "OPEN"
+                                    ? tr(lang, "Join##TnJoin", "Entrar##TnJoin", "Unirse##TnJoin")
+                                    : tr(lang, "View##TnView", "Ver Chave##TnView", "Ver##TnView"), ImVec2(90.0f, 28.0f))) {
+                                    if (callbacks.on_tourney_join) callbacks.on_tourney_join(t.id);
+                                }
+                            }
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor();
+                        ImGui::PopID();
+                    }
+                }
+            } else {
+                // Inside Tournament Bracket View
+                const auto& tn = state.tournament;
+                ImGui::TextColored(theme.accent, "%s", tn.name.c_str());
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextColored(theme.sub, "- %s (%s, D%d)", tn.game.c_str(), tn.mode.c_str(), tn.delay_frames);
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextColored(tn.status == "OPEN" ? theme.green : ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "[%s]", tn.status.c_str());
+
+                const bool is_host = (tn.host_name == state.profile.nickname);
+                if (is_host && tn.status == "OPEN" && tn.players.size() >= 2) {
+                    ImGui::SameLine(0.0f, 14.0f);
+                    if (ImGui::Button(tr(lang, "Start Bracket##TnStart", "Iniciar Chave##TnStart", "Iniciar Llave##TnStart"))) {
+                        if (callbacks.on_tourney_start) callbacks.on_tourney_start();
+                    }
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ImGui::Button(tr(lang, "Leave##TnLeave", "Sair##TnLeave", "Salir##TnLeave"))) {
+                    if (callbacks.on_tourney_leave) callbacks.on_tourney_leave();
+                }
+
+                if (tn.status == "FINISHED" && !tn.champion.empty()) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "%s: %s !",
+                        tr(lang, "CHAMPION", "CAMPEAO", "CAMPEON"), tn.champion.c_str());
+                }
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                if (tn.status == "OPEN") {
+                    ImGui::TextColored(theme.text, "%s (%zu/%d):",
+                        tr(lang, "Registered Players", "Jogadores Inscritos", "Jugadores Inscritos"),
+                        tn.players.size(), tn.max_players);
+                    ImGui::Spacing();
+                    for (size_t i = 0; i < tn.players.size(); ++i) {
+                        ImGui::BulletText("%s%s", tn.players[i].c_str(),
+                            tn.players[i] == tn.host_name ? " (HOST)" : "");
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextColored(theme.muted, "%s", tr(lang,
+                        "Waiting for the host to start the bracket (min. 2 players).",
+                        "Aguardando o host iniciar a chave (min. 2 jogadores).",
+                        "Esperando a que el host inicie la llave (min. 2 jugadores)."));
+                } else {
+                    int max_round = 0;
+                    for (const auto& m : tn.matches) {
+                        if (m.round_idx > max_round) max_round = m.round_idx;
+                    }
+                    const int num_rounds = max_round + 1;
+                    const float col_w = std::max(210.0f, (ImGui::GetContentRegionAvail().x - gap * (num_rounds - 1)) / std::max(1, num_rounds));
+                    const float br_h = std::max(180.0f, ImGui::GetContentRegionAvail().y - 6.0f);
+
+                    for (int r = 0; r < num_rounds; ++r) {
+                        if (r > 0) ImGui::SameLine(0.0f, gap);
+                        ImGui::PushID(16000 + r);
+                        if (ImGui::BeginChild("##RoundCol", ImVec2(col_w, br_h), false)) {
+                            const char* rname = (r == max_round)
+                                ? tr(lang, "FINAL", "FINAL", "FINAL")
+                                : (r == max_round - 1
+                                    ? tr(lang, "SEMIFINALS", "SEMIFINAIS", "SEMIFINALES")
+                                    : tr(lang, "ROUND", "RODADA", "RONDA"));
+                            if (r < max_round - 1) {
+                                ImGui::TextColored(theme.accent, "%s %d", rname, r + 1);
+                            } else {
+                                ImGui::TextColored(theme.accent, "%s", rname);
+                            }
+                            ImGui::Spacing();
+                            for (const auto& m : tn.matches) {
+                                if (m.round_idx != r) continue;
+                                ImGui::PushID(m.match_idx);
+                                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
+                                const float card_h = (!m.winner.empty() || m.p1.empty() || m.p2.empty() || m.p1 == "BYE" || m.p2 == "BYE") ? 64.0f : 94.0f;
+                                if (ImGui::BeginChild("##BrMatch", ImVec2(col_w - 6.0f, card_h), true, ImGuiWindowFlags_NoScrollbar)) {
+                                    const bool p1_win = (!m.winner.empty() && m.winner == m.p1);
+                                    const bool p2_win = (!m.winner.empty() && m.winner == m.p2);
+                                    ImGui::TextColored(p1_win ? theme.green : (m.p1.empty() ? theme.muted : theme.text),
+                                        "%s", m.p1.empty() ? "---" : m.p1.c_str());
+                                    ImGui::TextColored(p2_win ? theme.green : (m.p2.empty() ? theme.muted : theme.text),
+                                        "%s", m.p2.empty() ? "---" : m.p2.c_str());
+                                    const bool can_act = (m.winner.empty() && !m.p1.empty() && !m.p2.empty() && m.p1 != "BYE" && m.p2 != "BYE" &&
+                                        (is_host || state.profile.nickname == m.p1 || state.profile.nickname == m.p2));
+                                    if (can_act) {
+                                        if (ImGui::SmallButton(tr(lang, "Play##TmP", "Jogar##TmP", "Jugar##TmP"))) {
+                                            if (callbacks.on_tourney_start_match) callbacks.on_tourney_start_match(m.round_idx, m.match_idx);
+                                        }
+                                        ImGui::SameLine(0.0f, 4.0f);
+                                        if (ImGui::SmallButton("P1 W##Tm1")) {
+                                            if (callbacks.on_tourney_report) callbacks.on_tourney_report(m.round_idx, m.match_idx, "P1");
+                                        }
+                                        ImGui::SameLine(0.0f, 4.0f);
+                                        if (ImGui::SmallButton("P2 W##Tm2")) {
+                                            if (callbacks.on_tourney_report) callbacks.on_tourney_report(m.round_idx, m.match_idx, "P2");
+                                        }
+                                    }
+                                }
+                                ImGui::EndChild();
+                                ImGui::PopStyleColor();
+                                ImGui::Spacing();
+                                ImGui::PopID();
+                            }
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopID();
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    } else if (state.active_tab == MainTab::Friends) {
+        auto to_lower = [](std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        auto is_friend = [&](const std::string& name) {
+            const std::string nl = to_lower(name);
+            for (const auto& f : state.profile.friends) {
+                if (to_lower(f) == nl) return true;
+            }
+            return false;
+        };
+        const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+        const float left_w = std::clamp(content_w * 0.38f, 260.0f, 420.0f);
+        const float right_w = std::max(260.0f, content_w - left_w - gap);
+
+        // Left: Friends list + Quick add from Online Players
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        if (ImGui::BeginChild("##FriendsListCol", ImVec2(left_w, body_h), true)) {
+            ImGui::TextColored(theme.accent, "%s (%zu)",
+                tr(lang, "MY FRIENDS", "MEUS AMIGOS", "MIS AMIGOS"),
+                state.profile.friends.size());
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            if (state.profile.friends.empty()) {
+                ImGui::TextWrapped("%s", tr(lang,
+                    "No friends added yet. Add online players below to see when they are online, send DMs, and invite them in 1 click!",
+                    "Nenhum amigo adicionado ainda. Adicione jogadores online abaixo para ver o status, mandar DM e convidar em 1 clique!",
+                    "Aún no tienes amigos. ¡Añade jugadores en línea abajo para ver su estado, enviar DMs e invitar en 1 clic!"));
+            } else {
+                for (size_t i = 0; i < state.profile.friends.size(); ++i) {
+                    const std::string fname = state.profile.friends[i];
+                    const std::string fl = to_lower(fname);
+                    const PlayerInfo* online_p = nullptr;
+                    for (const auto& p : state.players) {
+                        if (to_lower(p.name) == fl) {
+                            online_p = &p;
+                            break;
+                        }
+                    }
+                    int unread = 0;
+                    auto dt = state.dm_threads.find(fl);
+                    if (dt != state.dm_threads.end()) unread = dt->second.unread_count;
+
+                    ImGui::PushID(static_cast<int>(10000 + i));
+                    const ImVec4 dot_col = online_p
+                        ? (online_p->status == PlayerStatus::Playing ? ImVec4(0.98f, 0.78f, 0.22f, 1.0f) : theme.green)
+                        : theme.muted;
+                    ImGui::TextColored(dot_col, "*");
+                    ImGui::SameLine(0.0f, 5.0f);
+                    if (unread > 0) {
+                        ImGui::TextColored(theme.accent, "%s [%d]", fname.c_str(), unread);
+                    } else {
+                        ImGui::TextColored(online_p ? theme.text : theme.muted, "%s", fname.c_str());
+                    }
+                    if (online_p && !online_p->channel.empty()) {
+                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::TextColored(theme.sub, "(%s)", std::filesystem::path(online_p->channel).stem().string().c_str());
+                    }
+
+                    if (ImGui::SmallButton(tr(lang, "DM##FrDm", "DM##FrDm", "DM##FrDm"))) {
+                        state.dm_target_name = fname;
+                        if (dt != state.dm_threads.end()) dt->second.unread_count = 0;
+                        state.dm_scroll_to_bottom = true;
+                    }
+                    if (online_p) {
+                        ImGui::SameLine(0.0f, 4.0f);
+                        if (ImGui::SmallButton(tr(lang, "Invite##FrInv", "Convidar##FrInv", "Invitar##FrInv"))) {
+                            std::string inv_game = state.channel_lobby_open && !state.channel_lobby_game.empty()
+                                ? std::filesystem::path(state.channel_lobby_game).stem().string()
+                                : (state.hosted_game.empty() ? state.featured_event.game : state.hosted_game);
+                            std::string inv_mode = state.koth_room.active
+                                ? (state.koth_room.crew_mode ? "CREW" : "KOTH")
+                                : "ROOM";
+                            std::string inv_rid = state.koth_room.active ? state.koth_room.id : "";
+                            if (callbacks.on_send_invite) {
+                                callbacks.on_send_invite(online_p->name, inv_game, inv_mode, inv_rid);
+                            }
+                        }
+                    }
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ImGui::SmallButton(tr(lang, "Remove##FrRm", "Remover##FrRm", "Quitar##FrRm"))) {
+                        if (callbacks.on_toggle_friend) callbacks.on_toggle_friend(fname);
+                        ImGui::PopID();
+                        break;
+                    }
+                    ImGui::Spacing();
+                    ImGui::PopID();
+                }
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextColored(theme.accent, "%s", tr(lang, "ONLINE PLAYERS", "JOGADORES ONLINE", "JUGADORES EN LÍNEA"));
+            ImGui::Spacing();
+            int shown_online = 0;
+            for (size_t i = 0; i < state.players.size(); ++i) {
+                const auto& p = state.players[i];
+                if (p.is_self || is_friend(p.name)) continue;
+                ++shown_online;
+                ImGui::PushID(static_cast<int>(12000 + i));
+                ImGui::TextColored(theme.text, "%s", p.name.c_str());
+                ImGui::SameLine(0.0f, 8.0f);
+                if (ImGui::SmallButton(tr(lang, "+ Friend##AddFr", "+ Amigo##AddFr", "+ Amigo##AddFr"))) {
+                    if (callbacks.on_toggle_friend) callbacks.on_toggle_friend(p.name);
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::SmallButton("DM##OnDm")) {
+                    state.dm_target_name = p.name;
+                    auto dt = state.dm_threads.find(to_lower(p.name));
+                    if (dt != state.dm_threads.end()) dt->second.unread_count = 0;
+                    state.dm_scroll_to_bottom = true;
+                }
+                ImGui::PopID();
+            }
+            if (shown_online == 0) {
+                ImGui::TextColored(theme.muted, "%s", tr(lang, "No other players online right now.", "Nenhum outro jogador online no momento.", "No hay otros jugadores en línea ahora."));
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        ImGui::SameLine(0.0f, gap);
+
+        // Right: Direct Message (DM) chat thread
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        if (ImGui::BeginChild("##DmPanelCol", ImVec2(right_w, body_h), true)) {
+            if (state.dm_target_name.empty()) {
+                ImGui::TextColored(theme.muted, "%s", tr(lang,
+                    "Select a friend or online player and click DM to start a private conversation.",
+                    "Selecione um amigo ou jogador online e clique em DM para conversar em privado.",
+                    "Selecciona un amigo o jugador en línea y haz clic en DM para conversar en privado."));
+            } else {
+                const std::string tkey = to_lower(state.dm_target_name);
+                auto& thread = state.dm_threads[tkey];
+                if (thread.peer_name.empty()) thread.peer_name = state.dm_target_name;
+                thread.unread_count = 0;
+
+                ImGui::TextColored(theme.accent, "%s: %s",
+                    tr(lang, "DIRECT MESSAGE", "MENSAGEM PRIVADA", "MENSAJE PRIVADO"),
+                    thread.peer_name.c_str());
+                ImGui::Separator();
+
+                const float msg_h = std::max(100.0f, ImGui::GetContentRegionAvail().y - 38.0f);
+                if (ImGui::BeginChild("##DmMessages", ImVec2(0.0f, msg_h), false)) {
+                    for (const auto& m : thread.messages) {
+                        if (m.is_system) {
+                            ImGui::TextColored(theme.muted, "[%s] %s", m.sender.c_str(), m.text.c_str());
+                        } else {
+                            const bool is_me = (m.sender == state.profile.nickname);
+                            ImGui::TextColored(is_me ? theme.accent : ImVec4(0.98f, 0.78f, 0.22f, 1.0f), "[%s] %s:", m.timestamp.c_str(), m.sender.c_str());
+                            ImGui::SameLine(0.0f, 6.0f);
+                            ImGui::TextWrapped("%s", m.text.c_str());
+                        }
+                    }
+                    if (state.dm_scroll_to_bottom) {
+                        ImGui::SetScrollHereY(1.0f);
+                        state.dm_scroll_to_bottom = false;
+                    }
+                }
+                ImGui::EndChild();
+
+                const float send_w = std::round(82.0f * ui_scale);
+                ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - send_w - 8.0f));
+                const bool enter = ImGui::InputTextWithHint(
+                    "##DmInputBox",
+                    tr(lang, "Write a private message...", "Escreva uma mensagem privada...", "Escribe un mensaje privado..."),
+                    state.dm_input,
+                    sizeof(state.dm_input),
+                    ImGuiInputTextFlags_EnterReturnsTrue
+                );
+                ImGui::SameLine(0.0f, 8.0f);
+                const bool clicked_send = ImGui::Button(tr(lang, "Send##DmSend", "Enviar##DmSend", "Enviar##DmSend"), ImVec2(send_w, 0.0f));
+                if ((enter || clicked_send) && state.dm_input[0] != '\0') {
+                    if (callbacks.on_send_dm) {
+                        callbacks.on_send_dm(thread.peer_name, state.dm_input);
+                    }
+                    state.dm_input[0] = '\0';
+                    state.dm_scroll_to_bottom = true;
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    } else if (state.active_tab == MainTab::Rankings) {
+        const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+        const float hist_w = is_widescreen ? std::clamp(content_w * 0.34f, 260.0f, 420.0f) : 0.0f;
+        const float board_w = (hist_w > 0.0f) ? (content_w - hist_w - gap) : content_w;
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+        if (ImGui::BeginChild("##RankingsBoardCol", ImVec2(board_w, body_h), true)) {
+            ImGui::TextColored(theme.accent, "%s", tr(lang, "WINRATE & RANKINGS", "WINRATE E RANKINGS", "WINRATE Y RANKINGS"));
+            ImGui::SameLine(0.0f, 12.0f);
+            if (ImGui::SmallButton(tr(lang, "Refresh##RkRef", "Atualizar##RkRef", "Actualizar##RkRef"))) {
+                if (callbacks.on_refresh_rankings) callbacks.on_refresh_rankings();
+            }
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::SetNextItemWidth(std::clamp(board_w * 0.35f, 140.0f, 260.0f));
+            ImGui::InputTextWithHint("##RkGameFilter",
+                tr(lang, "Filter game (blank = Overall)...", "Filtrar jogo (vazio = Geral)...", "Filtrar juego (vacío = General)..."),
+                state.rankings_game_filter, sizeof(state.rankings_game_filter));
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            // Select matching dataset
+            std::vector<LobbyState::PlayerRankingEntry> rows;
+            if (state.rankings_game_filter[0] == '\0') {
+                rows = state.global_rankings;
+            } else {
+                std::string q = state.rankings_game_filter;
+                for (char& c : q) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                for (const auto& kv : state.game_rankings) {
+                    std::string gl = kv.first;
+                    for (char& c : gl) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (gl.find(q) != std::string::npos) {
+                        rows = kv.second;
+                        ImGui::TextColored(theme.sub, "%s: %s", tr(lang, "Game", "Jogo", "Juego"), kv.first.c_str());
+                        break;
+                    }
+                }
+            }
+
+            if (rows.empty()) {
+                ImGui::TextWrapped("%s", tr(lang,
+                    "No ranked matches recorded yet. Confirmed KOTH and online matches will appear here automatically!",
+                    "Nenhuma partida ranqueada registrada ainda. Partidas confirmadas de KOTH e online aparecerão aqui automaticamente!",
+                    "Aún no hay partidas clasificadas. ¡Las partidas confirmadas de KOTH y online aparecerán aquí automáticamente!"));
+            } else if (ImGui::BeginTable("##RankingsTable", 6, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 34.0f);
+                ImGui::TableSetupColumn(tr(lang, "Player", "Jogador", "Jugador"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(tr(lang, "W", "V", "V"), ImGuiTableColumnFlags_WidthFixed, 46.0f);
+                ImGui::TableSetupColumn(tr(lang, "L", "D", "D"), ImGuiTableColumnFlags_WidthFixed, 46.0f);
+                ImGui::TableSetupColumn("Win%", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+                ImGui::TableSetupColumn(tr(lang, "Streak", "Seq.", "Racha"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
+                ImGui::TableHeadersRow();
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    const auto& r = rows[i];
+                    const int total = r.wins + r.losses;
+                    const float wr = total > 0 ? (100.0f * static_cast<float>(r.wins) / static_cast<float>(total)) : 0.0f;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextColored(i < 3 ? ImVec4(0.98f, 0.78f, 0.22f, 1.0f) : theme.sub, "%zu", i + 1);
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextColored(r.name == state.profile.nickname ? theme.accent : theme.text, "%s", r.name.c_str());
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextColored(theme.green, "%d", r.wins);
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextColored(theme.muted, "%d", r.losses);
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%.0f%%", wr);
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::Text("%d (%d)", r.streak, r.best_streak);
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        if (hist_w > 0.0f) {
+            ImGui::SameLine(0.0f, gap);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+            if (ImGui::BeginChild("##RankingsHistoryCol", ImVec2(hist_w, body_h), true)) {
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "RECENT MATCHES", "PARTIDAS RECENTES", "PARTIDAS RECIENTES"));
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (state.match_history.empty()) {
+                    ImGui::TextColored(theme.muted, "%s", tr(lang, "No recent matches yet.", "Nenhuma partida recente ainda.", "Sin partidas recientes aún."));
+                } else {
+                    for (const auto& h : state.match_history) {
+                        ImGui::TextColored(theme.green, "%s", h.winner.c_str());
+                        ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::TextColored(theme.muted, "%s", tr(lang, "beat", "venceu", "venció a"));
+                        ImGui::SameLine(0.0f, 4.0f);
+                        ImGui::TextColored(theme.text, "%s", h.loser.c_str());
+                        ImGui::TextColored(theme.sub, "%s - %s - %s",
+                            h.game.c_str(), h.mode.c_str(), h.timestamp.c_str());
+                        ImGui::Separator();
+                    }
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+        }
     } else {
     // =========================================================================
     // PER-GAME LOBBY HEADER BAR (Back to Games + Title + Quick Actions)

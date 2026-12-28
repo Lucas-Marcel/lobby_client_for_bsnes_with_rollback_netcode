@@ -25,13 +25,20 @@ cmake --build build --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed." }
 
 Write-Host "[2/3] Building installer Bbattle.exe..." -ForegroundColor Cyan
-cmd /c installer\build_installer.bat
-if ($LASTEXITCODE -ne 0) { throw "Installer build failed." }
+$batPath = Join-Path $root "installer\build_installer.bat"
+& $batPath
+if ($LASTEXITCODE -ne 0) { throw "Installer build failed (exit $LASTEXITCODE)." }
 
 $manifest = Get-Content (Join-Path $root "installer\output\update_manifest.json") -Raw | ConvertFrom-Json
 $sha = $manifest.exe_sha256
 $size = $manifest.size
 $ver = $manifest.version
+
+$builtExe = Join-Path $root "build\Super Bbattle.exe"
+$actualSha = (Get-FileHash $builtExe -Algorithm SHA256).Hash.ToLower()
+if ($sha -ne $actualSha) {
+    throw "Manifest SHA-256 mismatch! built=$actualSha manifest=$sha (stale installer detected)."
+}
 
 Write-Host ""
 Write-Host "=== [3/3] READY TO PUBLISH v$ver ===" -ForegroundColor Green

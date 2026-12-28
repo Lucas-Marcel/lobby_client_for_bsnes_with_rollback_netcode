@@ -1062,7 +1062,7 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
         const int lang = state.profile.language_idx;
         ImGui::TextColored(theme.accent, "%s", tr(lang, "CONTROLLER CONFIGURATION (SUPER NINTENDO)", "CONFIGURAÇÃO DE CONTROLE (SUPER NINTENDO)", "CONFIGURACIÓN DE MANDO (SUPER NINTENDO)"));
         ImGui::SameLine();
-        ImGui::TextColored(theme.sub, "%s", tr(lang, "— PLAYER 1 SNES GAMEPAD", "— CONTROLE SNES JOGADOR 1", "— MANDO SNES JUGADOR 1"));
+        ImGui::TextColored(theme.sub, "%s", tr(lang, "- PLAYER 1 SNES GAMEPAD", "- CONTROLE SNES JOGADOR 1", "- MANDO SNES JUGADOR 1"));
         ImGui::Separator();
         ImGui::Spacing();
 
@@ -1836,7 +1836,7 @@ void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const M
         const int lang = state.profile.language_idx;
         ImGui::TextColored(theme.text, "%s vs %s", state.spectate.p1_name.c_str(), state.spectate.p2_name.c_str());
         ImGui::SameLine();
-        ImGui::TextColored(theme.sub, "• %s", state.spectate.game.c_str());
+        ImGui::TextColored(theme.sub, "- %s", state.spectate.game.c_str());
         const std::string spec_txt = std::string(tr(lang, "Watching", "Assistindo", "Viendo")) + ": " + std::to_string(state.spectate.spectator_count);
         const float sw = ImGui::CalcTextSize(spec_txt.c_str()).x;
         ImGui::SameLine(std::max(10.0f, ImGui::GetWindowWidth() - sw - 20.0f));
@@ -1878,6 +1878,135 @@ void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const M
     }
     if (!open) {
         if (callbacks.on_close_spectate) callbacks.on_close_spectate();
+        state.active_modal = ModalType::None;
+    }
+}
+
+void render_quick_guide_modal(LobbyState& state, const ThemePalette& theme) {
+    const int lang = state.profile.language_idx;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float ui_scale = std::clamp(vp->WorkSize.y / 720.0f, 0.85f, 1.35f);
+    const float modal_w = std::min(vp->WorkSize.x - 32.0f, std::round(660.0f * ui_scale));
+    const float modal_h = std::min(vp->WorkSize.y - 32.0f, std::round(530.0f * ui_scale));
+    ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Appearing);
+    bool open = true;
+    const char* popup_title = tr(lang, "Quick Guide##Modal11", "Guia Rápido##Modal11", "Guía Rápida##Modal11");
+    if (ImGui::BeginPopupModal(popup_title, &open, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextColored(
+            theme.accent,
+            "%s",
+            tr(lang, "SUPER BBATTLE - QUICK GUIDE", "SUPER BBATTLE - GUIA RÁPIDO", "SUPER BBATTLE - GUÍA RÁPIDA")
+        );
+        ImGui::TextColored(
+            theme.sub,
+            "%s",
+            tr(
+                lang,
+                "Everything you need to start playing online, talk in voice chat, and use shortcuts.",
+                "Tudo o que você precisa para jogar online, usar o chat de voz e os atalhos.",
+                "Todo lo que necesitas para jugar online, usar el chat de voz y los atajos."
+            )
+        );
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        const float footer_h = std::round(44.0f * ui_scale);
+        ImGui::BeginChild("##QuickGuideScroll", ImVec2(0.0f, -footer_h), false);
+
+        // Current PTT key label
+        const int vk = state.profile.voice_ptt_vk;
+        char ptt_buf[24] = "V";
+        if (vk >= 'A' && vk <= 'Z') {
+            ptt_buf[0] = static_cast<char>(vk);
+            ptt_buf[1] = '\0';
+        } else if (vk >= '0' && vk <= '9') {
+            ptt_buf[0] = static_cast<char>(vk);
+            ptt_buf[1] = '\0';
+        } else if (vk >= 0x70 && vk <= 0x7B) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "F%d", vk - 0x6F);
+        } else if (vk == 0x12 || vk == 0xA4 || vk == 0xA5) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Alt");
+        } else if (vk == 0x10 || vk == 0xA0 || vk == 0xA1) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Shift");
+        } else if (vk == 0x11 || vk == 0xA2 || vk == 0xA3) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Ctrl");
+        } else if (vk == 0x20) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Space");
+        } else if (vk == 0x05) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Mouse4");
+        } else if (vk == 0x06) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "Mouse5");
+        } else if (vk > 0) {
+            std::snprintf(ptt_buf, sizeof(ptt_buf), "VK 0x%02X", vk);
+        }
+
+        // Section 1: Online & Rooms
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "1. PLAYING ONLINE & ROOMS", "1. JOGANDO ONLINE E SALAS", "1. JUGAR ONLINE Y SALAS"));
+        ImGui::BulletText("%s", tr(lang, "Use Games and Translated tabs to browse ROMs and join rooms (Translated syncs separately).", "Use as abas Jogos e Traduzidas para ver ROMs e salas (Traduzidas sincroniza separado).", "Usa las pestañas Juegos y Traducidas para ver ROMs y salas (Traducidas se sincroniza aparte)."));
+        ImGui::BulletText("%s", tr(lang, "Click a player to challenge them, or host an open room (P2P or Relay) with custom Frame Delay.", "Clique em um jogador para desafiar ou hospede uma sala aberta (P2P ou Relay) com Delay de Frames.", "Haz clic en un jugador para retarlo o crea una sala abierta (P2P o Relay) con Delay de Frames."));
+        ImGui::BulletText("%s", tr(lang, "After 1v1 matches, report the result in the banner to update Rankings (confirmed matches count).", "Após partidas 1v1, informe o resultado no banner para atualizar os Rankings (contam partidas confirmadas).", "Tras partidas 1v1, reporta el resultado en el banner para actualizar los Rankings (cuentan partidas confirmadas)."));
+        ImGui::BulletText("%s", tr(lang, "Use Global Chat (top right) to talk with everyone online, or Spectate to watch live matches.", "Use o Chat Geral (topo direito) para falar com todos online, ou Assistir para ver partidas ao vivo.", "Usa el Chat General (arriba a la derecha) para hablar con todos, o Ver para mirar partidas en vivo."));
+        ImGui::Spacing();
+
+        // Section 2: KOTH & Crew Battle
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "2. KOTH & CREW BATTLE", "2. KOTH E CREW BATTLE", "2. KOTH Y CREW BATTLE"));
+        ImGui::BulletText("%s", tr(lang, "Select your ROM in Games/Translated first, then open the KOTH / Crew tab and pick the Format.", "Selecione a ROM em Jogos/Traduzidas primeiro, depois abra a aba KOTH / Crew e escolha o Formato.", "Selecciona tu ROM en Juegos/Traducidas primero, luego abre KOTH / Crew y elige el Formato."));
+        ImGui::BulletText("%s", tr(lang, "KOTH (Winner Stays): winner stays King (#1) while the loser goes to the back of the queue.", "KOTH (Rei da Mesa): quem vence fica como Rei (#1) e quem perde vai para o fim da fila.", "KOTH (Rey de la Mesa): quien gana sigue como Rey (#1) y quien pierde va al final de la cola."));
+        ImGui::BulletText("%s", tr(lang, "Crew Battle (Team A vs B): switch between Team A / Team B before starting. Winners stay, losers are KO'd.", "Crew Battle (Time A vs B): escolha Time A / Time B antes de iniciar. Quem vence fica, quem perde sai (KO).", "Crew Battle (Equipo A vs B): elige Equipo A / Equipo B antes de empezar. Quien gana se queda, quien pierde queda KO."));
+        ImGui::BulletText("%s", tr(lang, "Stay in the room to watch or wait your turn; players report the winner and the host can force result or reset.", "Fique na sala para assistir ou aguardar sua vez; jogadores reportam o vencedor e o host pode forçar ou resetar.", "Quédate en la sala para mirar o esperar turno; los jugadores reportan ganador y el host puede forzar o reiniciar."));
+        ImGui::BulletText("%s", tr(lang, "Active Crew rooms display the [CREW] tag and live A x B score in the room browser.", "Salas Crew ativas mostram a tag [CREW] e o placar A x B ao vivo na lista de salas.", "Las salas Crew activas muestran [CREW] y el marcador A x B en vivo en la lista de salas."));
+        ImGui::Spacing();
+
+        // Section 3: Voice Chat (PTT only)
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "3. VOICE CHAT (PUSH-TO-TALK)", "3. CHAT DE VOZ (PUSH-TO-TALK)", "3. CHAT DE VOZ (PUSH-TO-TALK)"));
+        ImGui::BulletText("%s", tr(lang, "You join voice chat automatically in Games/Translated rooms and matches.", "Você entra no chat de voz automaticamente nas salas de Jogos/Traduzidas e partidas.", "Entras al chat de voz automáticamente en salas de Juegos/Traducidas y partidas."));
+        ImGui::BulletText(
+            tr(
+                lang,
+                "Hold [%s] to talk (PTT only - no open mic).",
+                "Segure [%s] para falar (somente PTT - sem mic aberto).",
+                "Mantén [%s] para hablar (solo PTT - sin mic abierto)."
+            ),
+            ptt_buf
+        );
+        ImGui::BulletText("%s", tr(lang, "Change your microphone, output device, or PTT key in Settings.", "Troque microfone, saída de áudio ou tecla PTT em Configurações.", "Cambia tu micrófono, salida de audio o tecla PTT en Ajustes."));
+        ImGui::Spacing();
+
+        // Section 4: Shortcuts
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "4. KEYBOARD SHORTCUTS", "4. ATALHOS DE TECLADO", "4. ATAJOS DE TECLADO"));
+        ImGui::BulletText("%s", tr(lang, "T - Open in-game / spectator chat during a match.", "T - Abrir o chat durante a partida ou modo espectador.", "T - Abrir el chat durante la partida o modo espectador."));
+        ImGui::BulletText("%s", tr(lang, "Alt + Enter - Toggle fullscreen.", "Alt + Enter - Alternar tela cheia.", "Alt + Enter - Alternar pantalla completa."));
+        ImGui::BulletText("%s", tr(lang, "Tab / Backspace - Toggle spectator / player overlay HUD.", "Tab / Backspace - Mostrar/ocultar HUD de espectadores/jogadores.", "Tab / Backspace - Mostrar/ocultar HUD de espectadores/jugadores."));
+        ImGui::BulletText("%s", tr(lang, "F1 - Synchronized game reset during online matches.", "F1 - Reset sincronizado durante partidas online.", "F1 - Reinicio sincronizado durante partidas online."));
+        ImGui::BulletText("%s", tr(lang, "F2 - Toggle detailed Ping / Rollback / Jitter HUD.", "F2 - Mostrar/ocultar HUD detalhado de Ping / Rollback / Jitter.", "F2 - Mostrar/ocultar HUD detallado de Ping / Rollback / Jitter."));
+        ImGui::BulletText("%s", tr(lang, "Shift + Tab - Adjust online Run-Ahead frames in-game.", "Shift + Tab - Ajustar quadros de Run-Ahead online em jogo.", "Shift + Tab - Ajustar cuadros de Run-Ahead online en juego."));
+        ImGui::BulletText("%s", tr(lang, "F8 / F10 / F11 - Speedrun Reset / Pause / Save.", "F8 / F10 / F11 - Speedrun Resetar / Pausar / Salvar.", "F8 / F10 / F11 - Speedrun Reiniciar / Pausar / Guardar."));
+        ImGui::BulletText(
+            tr(lang, "%s - Hold to talk on voice chat (PTT).", "%s - Segurar para falar no chat de voz (PTT).", "%s - Mantener para hablar en el chat de voz (PTT)."),
+            ptt_buf
+        );
+        ImGui::Spacing();
+
+        // Section 5: Other Modes, Social & Controls
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "5. OTHER MODES, SOCIAL & CONTROLS", "5. OUTROS MODOS, SOCIAL E CONTROLES", "5. OTROS MODOS, SOCIAL Y CONTROLES"));
+        ImGui::BulletText("%s", tr(lang, "Controls (top bar) - Configure your gamepad or keyboard buttons.", "Controles (topo) - Configure os botões do controle ou teclado.", "Controles (arriba) - Configura los botones del mando o teclado."));
+        ImGui::BulletText("%s", tr(lang, "Friends & DM - Add players to see who is online, send DMs, and invite in 1 click (supports Crew).", "Amigos e DM - Adicione jogadores para ver quem está online, mandar DM e convidar em 1 clique (inclui Crew).", "Amigos y DM - Añade jugadores para ver quién está online, enviar DMs e invitar en 1 clic (incluye Crew)."));
+        ImGui::BulletText("%s", tr(lang, "Tournaments - Single-elimination brackets for 4, 8, or 16 players.", "Torneios - Chaves de eliminação simples para 4, 8 ou 16 jogadores.", "Torneos - Llaves de eliminación simple para 4, 8 o 16 jugadores."));
+        ImGui::BulletText("%s", tr(lang, "Speedrun - Time your runs and compare scores with the community.", "Speedrun - Cronometre suas runs e compare tempos com a comunidade.", "Speedrun - Cronometra tus runs y compara tiempos con la comunidad."));
+        ImGui::BulletText("%s", tr(lang, "Rankings - Track Winrate, streaks, and top players per game (1v1 & KOTH).", "Rankings - Acompanhe Winrate, sequências e líderes por jogo (1v1 e KOTH).", "Rankings - Sigue Winrate, rachas y mejores jugadores por juego (1v1 y KOTH)."));
+        ImGui::BulletText("%s", tr(lang, "Replays (.sbrep) - Watch saved Online, KOTH, Crew, Offline, and Speedrun matches.", "Replays (.sbrep) - Assista partidas salvas (Online, KOTH, Crew, Offline e Speedrun).", "Replays (.sbrep) - Mira partidas guardadas (Online, KOTH, Crew, Offline y Speedrun)."));
+
+        ImGui::EndChild();
+
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (ImGui::Button(tr(lang, "Got it##GuideCls", "Entendi##GuideCls", "Entendido##GuideCls"), ImVec2(std::round(130.0f * ui_scale), std::round(30.0f * ui_scale)))) {
+            state.active_modal = ModalType::None;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (!open) {
         state.active_modal = ModalType::None;
     }
 }
@@ -1936,6 +2065,10 @@ void render_active_modal(
             render_spectate_modal(state, theme, callbacks);
             break;
         }
+        case ModalType::QuickGuide:
+            ImGui::OpenPopup("Quick Guide##Modal11");
+            render_quick_guide_modal(state, theme);
+            break;
     }
 }
 
