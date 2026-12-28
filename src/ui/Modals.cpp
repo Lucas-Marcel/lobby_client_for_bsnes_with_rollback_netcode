@@ -1,8 +1,12 @@
 #include "ui/Modals.hpp"
 #include "ui/I18n.hpp"
 #include "core/AppVersion.hpp"
+#include "core/SpeedrunStore.hpp"
+#include "netcode/VoiceChat.hpp"
 #include "ui/FileDialogs.hpp"
 #include "ui/LobbyView.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,6 +16,14 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace client::ui {
 
@@ -313,13 +325,17 @@ void save_bsnes_av_settings(const core::EmulatorRegistry& registry, const BsnesA
 void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, const ThemePalette& theme, const ModalCallbacks& callbacks, netcode::AutoUpdater* updater) {
     static bool loaded = false;
     static BsnesAvSettings av;
+    static std::vector<std::string> cap_devs;
+    static std::vector<std::string> out_devs;
 
-    center_next_modal(600.0f, 635.0f);
+    center_next_modal(620.0f, 750.0f);
     bool open = true;
     if (ImGui::BeginPopupModal("Settings##Modal1", &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         if (!loaded) {
             load_bsnes_av_settings(registry, av);
+            cap_devs = netcode::VoiceChat::list_input_devices();
+            out_devs = netcode::VoiceChat::list_output_devices();
             loaded = true;
         }
 
@@ -361,14 +377,11 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
 
                 ImGui::Spacing();
                 ImGui::TextColored(theme.sub, "%s", tr(lang, "Startup Window Mode", "Modo de Janela Inicial", "Modo de Ventana Inicial"));
-                bool is_win = (av.startup_mode == 0);
-                bool is_max = (av.startup_mode == 1);
-                bool is_fs  = (av.startup_mode == 2);
-                if (ImGui::Checkbox(tr(lang, "Windowed", "Janela", "Ventana"), &is_win))   av.startup_mode = 0;
+                if (ImGui::RadioButton(tr(lang, "Windowed", "Janela", "Ventana"), av.startup_mode == 0)) av.startup_mode = 0;
                 ImGui::SameLine(200.0f);
-                if (ImGui::Checkbox(tr(lang, "Maximized", "Maximizado", "Maximizado"), &is_max))  av.startup_mode = 1;
+                if (ImGui::RadioButton(tr(lang, "Maximized", "Maximizado", "Maximizado"), av.startup_mode == 1)) av.startup_mode = 1;
                 ImGui::SameLine(390.0f);
-                if (ImGui::Checkbox(tr(lang, "Fullscreen", "Tela Cheia", "Pantalla Completa"), &is_fs))  av.startup_mode = 2;
+                if (ImGui::RadioButton(tr(lang, "Fullscreen", "Tela Cheia", "Pantalla Completa"), av.startup_mode == 2)) av.startup_mode = 2;
                 ImGui::EndTabItem();
             }
 
@@ -394,6 +407,56 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             ImGui::EndTabBar();
         }
 
+        // Voice Chat settings (devices + Push-to-Talk key)
+        ImGui::Spacing();
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "VOICE CHAT", "CHAT DE VOZ", "CHAT DE VOZ"));
+        ImGui::Separator();
+        ImGui::Spacing();
+        const char* def_lbl = tr(lang, "System Default", "Padrão do Sistema", "Predeterminado");
+        const char* cur_in = state.profile.voice_input_device.empty() ? def_lbl : state.profile.voice_input_device.c_str();
+        ImGui::SetNextItemWidth(340.0f);
+        if (ImGui::BeginCombo(tr(lang, "Microphone##SetMic", "Microfone##SetMic", "Micrófono##SetMic"), cur_in)) {
+            if (ImGui::Selectable(def_lbl, state.profile.voice_input_device.empty())) {
+                state.profile.voice_input_device.clear();
+            }
+            for (const auto& d : cap_devs) {
+                if (ImGui::Selectable(d.c_str(), state.profile.voice_input_device == d)) {
+                    state.profile.voice_input_device = d;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        const char* cur_out = state.profile.voice_output_device.empty() ? def_lbl : state.profile.voice_output_device.c_str();
+        ImGui::SetNextItemWidth(340.0f);
+        if (ImGui::BeginCombo(tr(lang, "Output##SetOut", "Saída de Áudio##SetOut", "Salida de Audio##SetOut"), cur_out)) {
+            if (ImGui::Selectable(def_lbl, state.profile.voice_output_device.empty())) {
+                state.profile.voice_output_device.clear();
+            }
+            for (const auto& d : out_devs) {
+                if (ImGui::Selectable(d.c_str(), state.profile.voice_output_device == d)) {
+                    state.profile.voice_output_device = d;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        static constexpr struct { const char* label; int vk; } kPttKeys[] = {
+            { "V", 'V' }, { "B", 'B' }, { "C", 'C' }, { "Q", 'Q' },
+            { "F", 'F' }, { "G", 'G' }, { "Alt", 0x12 }, { "Shift", 0x10 }
+        };
+        const char* cur_ptt = "V";
+        for (const auto& k : kPttKeys) {
+            if (k.vk == state.profile.voice_ptt_vk) { cur_ptt = k.label; break; }
+        }
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::BeginCombo(tr(lang, "Push-to-Talk Key##SetPtt", "Tecla PTT##SetPtt", "Tecla PTT##SetPtt"), cur_ptt)) {
+            for (const auto& k : kPttKeys) {
+                if (ImGui::Selectable(k.label, state.profile.voice_ptt_vk == k.vk)) {
+                    state.profile.voice_ptt_vk = k.vk;
+                }
+            }
+            ImGui::EndCombo();
+        }
+
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 34.0f);
         ImGui::Separator();
         ImGui::Spacing();
@@ -402,6 +465,7 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
         if (ImGui::Button(tr(lang, "Save & Close##SetSave", "Salvar e Fechar##SetSave", "Guardar y Cerrar##SetSave"), ImVec2(150.0f, 34.0f))) {
             save_bsnes_av_settings(registry, av);
+            if (callbacks.on_profile_saved) callbacks.on_profile_saved();
             loaded = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -413,17 +477,6 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             loaded = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (state.rompack_configured) {
-            if (state.rompack_busy) ImGui::BeginDisabled();
-            if (ImGui::Button(tr(lang, "Sync ROMs##SetRomSync", "Sincronizar ROMs##SetRomSync", "Sincronizar ROMs##SetRomSync"), ImVec2(145.0f, 34.0f))) {
-                if (callbacks.on_sync_rompack) callbacks.on_sync_rompack();
-                state.active_modal = ModalType::None;
-                ImGui::CloseCurrentPopup();
-            }
-            if (state.rompack_busy) ImGui::EndDisabled();
-            ImGui::SameLine();
         }
         ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 165.0f);
         if (ImGui::Button(tr(lang, "Check Updates##SetUpd", "Buscar Atualizações##SetUpd", "Buscar Actualizaciones##SetUpd"), ImVec2(165.0f, 34.0f))) {
@@ -525,33 +578,47 @@ void render_challenge_modal(LobbyState& state, const core::EmulatorRegistry& reg
 
             const int lang = state.profile.language_idx;
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, tr(lang, "SELECT GAME (%zu ROMs)", "SELECIONAR JOGO (%zu ROMs)", "SELECCIONAR JUEGO (%zu ROMs)"), available_roms.size());
-            ImGui::SameLine();
-            if (ImGui::SmallButton(tr(lang, "Refresh##ChalRef", "Atualizar##ChalRef", "Actualizar##ChalRef"))) {
-                available_roms = registry.scan_roms(active_emu);
-                selected_rom_idx = -1;
-            }
-
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
-            ImGui::BeginChild("##ChallengeGamesList", ImVec2(0.0f, 135.0f), true);
-            if (available_roms.empty()) {
-                ImGui::TextColored(theme.muted, "No ROMs found in '%s'.",
-                    active_emu.roms_dir.empty() ? "(ROMs folder not set)" : active_emu.roms_dir.c_str());
+            if (state.channel_lobby_open && !state.channel_lobby_game.empty()) {
+                state.challenge_draft.game_name = state.channel_lobby_game;
+                state.challenge_draft.rom_path = state.channel_lobby_rom_path;
+                const std::string locked_stem = std::filesystem::path(state.channel_lobby_game).stem().string();
+                ImGui::TextColored(theme.sub, "%s", tr(lang, "GAME", "JOGO", "JUEGO"));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+                ImGui::BeginChild("##ChalLockedGameCard", ImVec2(0.0f, 52.0f), true,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                ImGui::TextColored(theme.accent, "%s", locked_stem.c_str());
+                ImGui::TextColored(theme.muted, "%s", state.channel_lobby_game.c_str());
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
             } else {
-                for (int i = 0; i < static_cast<int>(available_roms.size()); ++i) {
-                    const std::string fname = std::filesystem::path(available_roms[i]).filename().string();
-                    if (ImGui::Selectable(fname.c_str(), selected_rom_idx == i)) {
-                        selected_rom_idx = i;
-                        state.challenge_draft.rom_path = available_roms[i];
-                        state.challenge_draft.game_name = fname;
+                ImGui::TextColored(theme.sub, tr(lang, "SELECT GAME (%zu ROMs)", "SELECIONAR JOGO (%zu ROMs)", "SELECCIONAR JUEGO (%zu ROMs)"), available_roms.size());
+                ImGui::SameLine();
+                if (ImGui::SmallButton(tr(lang, "Refresh##ChalRef", "Atualizar##ChalRef", "Actualizar##ChalRef"))) {
+                    available_roms = registry.scan_roms(active_emu);
+                    selected_rom_idx = -1;
+                }
+
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.panel_bg);
+                ImGui::BeginChild("##ChallengeGamesList", ImVec2(0.0f, 135.0f), true);
+                if (available_roms.empty()) {
+                    ImGui::TextColored(theme.muted, "No ROMs found in '%s'.",
+                        active_emu.roms_dir.empty() ? "(ROMs folder not set)" : active_emu.roms_dir.c_str());
+                } else {
+                    for (int i = 0; i < static_cast<int>(available_roms.size()); ++i) {
+                        const std::string fname = std::filesystem::path(available_roms[i]).filename().string();
+                        if (ImGui::Selectable(fname.c_str(), selected_rom_idx == i)) {
+                            selected_rom_idx = i;
+                            state.challenge_draft.rom_path = available_roms[i];
+                            state.challenge_draft.game_name = fname;
+                        }
                     }
                 }
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
 
-            ImGui::SetNextItemWidth(-1.0f);
-            input_text_string("##ChallengeGame", state.challenge_draft.game_name, 256);
+                ImGui::SetNextItemWidth(-1.0f);
+                input_text_string("##ChallengeGame", state.challenge_draft.game_name, 256);
+            }
 
             ImGui::Spacing();
             {
@@ -739,7 +806,7 @@ void render_incoming_challenge_modal(LobbyState& state, const core::EmulatorRegi
             ImGui::NextColumn();
 
             ImGui::TextColored(theme.sub, "%s", tr(lang, "CONNECTION", "CONEXÃO", "CONEXIÓN"));
-            ImGui::TextColored(inc.mode == "RELAY" ? theme.text : theme.accent, "%s", inc.mode.c_str());
+            ImGui::TextColored(inc.mode == "RELAY" ? theme.text : theme.accent, "%s (%s)", inc.mode.c_str(), inc.format.c_str());
             ImGui::Columns(1);
         }
         ImGui::EndChild();
@@ -1039,7 +1106,7 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
                     if (is_pol) {
                         ImGui::PushStyleColor(ImGuiCol_Button, theme.accent);
                         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 16, 24, 255));
-                        ImGui::Button("PRESS KEY...", ImVec2(pill_w, pill_h));
+                        ImGui::Button(tr(state.profile.language_idx, "PRESS KEY...", "PRESSIONE TECLA...", "PULSA TECLA..."), ImVec2(pill_w, pill_h));
                         ImGui::PopStyleColor(2);
                     } else {
                         const std::string label = format_snes_binding_label(bindings[i]);
@@ -1201,19 +1268,20 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
         updater->state() == netcode::UpdateState::ReadyToRestart
     );
     bool open = true;
+    const int lang = state.profile.language_idx;
     if (ImGui::BeginPopupModal("Auto-Updater##Modal6", mandatory ? nullptr : &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, "CLIENT AUTO-UPDATER", "ATUALIZADOR DO CLIENTE", "ACTUALIZADOR DEL CLIENTE"));
+        ImGui::TextColored(theme.accent, "%s", tr(lang, "CLIENT AUTO-UPDATER", "ATUALIZADOR DO CLIENTE", "ACTUALIZADOR DEL CLIENTE"));
         ImGui::Separator();
         ImGui::Spacing();
-        ImGui::Text("Current Version: v%s", ROLLBACK_CLIENT_APP_VERSION);
+        ImGui::Text("%s: v%s (rev %d)", tr(lang, "Current Version", "Versão Atual", "Versión Actual"), ROLLBACK_CLIENT_APP_VERSION, ROLLBACK_CLIENT_BUILD_REV);
 
         if (!updater) {
-            ImGui::TextColored(theme.sub, "Updater service unavailable.");
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "Updater service unavailable.", "Serviço de atualização indisponível.", "Servicio de actualización no disponible."));
         } else {
             const std::string lsha = updater->local_sha256();
             if (!lsha.empty()) {
-                ImGui::TextColored(theme.sub, "Local SHA-256: %s...", lsha.substr(0, 16).c_str());
+                ImGui::TextColored(theme.sub, "SHA-256 %s: %s...", tr(lang, "local", "local", "local"), lsha.substr(0, 16).c_str());
             }
             ImGui::Spacing();
 
@@ -1223,25 +1291,25 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
             }
 
             if (st == netcode::UpdateState::Checking) {
-                ImGui::TextColored(theme.accent, "Checking server (%s) for updates...", state.profile.server_host.c_str());
+                ImGui::TextColored(theme.accent, tr(lang, "Checking server (%s) for updates...", "Verificando atualizações no servidor (%s)...", "Buscando actualizaciones en el servidor (%s)..."), state.profile.server_host.c_str());
             } else if (st == netcode::UpdateState::UpToDate) {
-                ImGui::TextColored(theme.green, "You are up to date (v%s, SHA-256 verified).", ROLLBACK_CLIENT_APP_VERSION);
+                ImGui::TextColored(theme.green, tr(lang, "You are up to date (v%s, SHA-256 verified).", "Você já está atualizado (v%s, SHA-256 verificado).", "Ya estás actualizado (v%s, SHA-256 verificado)."), ROLLBACK_CLIENT_APP_VERSION);
             } else if (st == netcode::UpdateState::Available) {
-                ImGui::TextColored(theme.green, "New version available: v%s", updater->remote_version().c_str());
+                ImGui::TextColored(theme.green, tr(lang, "New version available: v%s", "Nova versão disponível: v%s", "Nueva versión disponible: v%s"), updater->remote_version().c_str());
                 const std::string rsha = updater->remote_sha256();
                 if (!rsha.empty()) {
-                    ImGui::TextColored(theme.sub, "Remote SHA-256: %s...", rsha.substr(0, 16).c_str());
+                    ImGui::TextColored(theme.sub, "SHA-256 %s: %s...", tr(lang, "remote", "remoto", "remoto"), rsha.substr(0, 16).c_str());
                 }
                 const uint64_t sz = updater->expected_size();
                 if (sz > 0) {
-                    ImGui::TextColored(theme.sub, "Package Size: %.2f MB", static_cast<double>(sz) / (1024.0 * 1024.0));
+                    ImGui::TextColored(theme.sub, tr(lang, "Package Size: %.2f MB", "Tamanho do Pacote: %.2f MB", "Tamaño del Paquete: %.2f MB"), static_cast<double>(sz) / (1024.0 * 1024.0));
                 }
             } else if (st == netcode::UpdateState::Downloading) {
-                ImGui::TextColored(theme.accent, "Downloading and verifying update package...");
+                ImGui::TextColored(theme.accent, "%s", tr(lang, "Downloading and verifying update package...", "Baixando e verificando pacote de atualização...", "Descargando y verificando paquete de actualización..."));
             } else if (st == netcode::UpdateState::ReadyToRestart) {
-                ImGui::TextColored(theme.green, "Update ready! Launching installer and restarting...");
+                ImGui::TextColored(theme.green, "%s", tr(lang, "Update ready! Launching installer and restarting...", "Atualização pronta! Abrindo instalador e reiniciando...", "¡Actualización lista! Iniciando instalador y reiniciando..."));
             } else if (st == netcode::UpdateState::Error) {
-                ImGui::TextColored(theme.red, "Update check failed: %s", updater->error_message().c_str());
+                ImGui::TextColored(theme.red, tr(lang, "Update check failed: %s", "Falha ao verificar atualização: %s", "Error al verificar actualización: %s"), updater->error_message().c_str());
             }
 
             ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 34.0f);
@@ -1252,23 +1320,23 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
                 ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-                if (ImGui::Button("Update Now", ImVec2(150.0f, 34.0f))) {
+                if (ImGui::Button(tr(lang, "Update Now##UpdNow", "Atualizar Agora##UpdNow", "Actualizar Ahora##UpdNow"), ImVec2(150.0f, 34.0f))) {
                     updater->start_download(state.profile.server_host);
                 }
                 ImGui::PopStyleColor(2);
                 ImGui::PopStyleVar();
                 ImGui::SameLine();
-                if (ImGui::Button("No", ImVec2(100.0f, 34.0f))) {
+                if (ImGui::Button(tr(lang, "No##UpdNo", "Não##UpdNo", "No##UpdNo"), ImVec2(100.0f, 34.0f))) {
                     if (callbacks.on_exit_app) callbacks.on_exit_app();
                 }
             } else {
                 if (st != netcode::UpdateState::Checking && st != netcode::UpdateState::Downloading) {
-                    if (ImGui::Button("Check Again", ImVec2(130.0f, 34.0f))) {
+                    if (ImGui::Button(tr(lang, "Check Again##UpdChk", "Verificar Novamente##UpdChk", "Verificar de Nuevo##UpdChk"), ImVec2(150.0f, 34.0f))) {
                         updater->start_check(state.profile.server_host);
                     }
                     ImGui::SameLine();
                 }
-                if (ImGui::Button("Close", ImVec2(110.0f, 34.0f))) {
+                if (ImGui::Button(tr(lang, "Close##UpdCls", "Fechar##UpdCls", "Cerrar##UpdCls"), ImVec2(110.0f, 34.0f))) {
                     state.active_modal = ModalType::None;
                     ImGui::CloseCurrentPopup();
                 }
@@ -1281,37 +1349,166 @@ void render_updater_modal(LobbyState& state, const ThemePalette& theme, netcode:
     }
 }
 
-void render_replays_modal(LobbyState& state, const ThemePalette& theme, const ModalCallbacks& callbacks) {
-    center_next_modal(640.0f, 420.0f);
-    bool open = true;
-    if (ImGui::BeginPopupModal("Replays Browser##Modal7", &open, ImGuiWindowFlags_NoResize)) {
-        ImGui::TextColored(theme.accent, "%s", tr(state.profile.language_idx, ".MREP REPLAYS BROWSER", "NAVEGADOR DE REPLAYS .MREP", "NAVEGADOR DE REPLAYS .MREP"));
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        for (const auto& rep : state.replays) {
-            ImGui::PushID(rep.id.c_str());
-            ImGui::Text("%s | %s (%d) vs (%d) %s [%s • %s]",
-                rep.timestamp.c_str(),
-                rep.p1_name.c_str(), rep.p1_score,
-                rep.p2_score, rep.p2_name.c_str(),
-                rep.emulator.c_str(), rep.game.c_str());
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Watch Replay")) {
-                if (callbacks.on_play_replay) callbacks.on_play_replay(rep);
-            }
-            ImGui::PopID();
+void scan_local_replays(std::vector<ReplayEntry>& out) {
+    out.clear();
+    const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+    std::error_code ec;
+    if (!std::filesystem::exists(rep_dir, ec)) return;
+    for (const auto& entry : std::filesystem::directory_iterator(rep_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        if (entry.path().extension() != ".sbrep") continue;
+        std::ifstream ifs(entry.path(), std::ios::binary);
+        if (!ifs.is_open()) continue;
+        char magic[8] = {};
+        ifs.read(magic, 8);
+        if (ifs.gcount() != 8 || std::memcmp(magic, "SBREP1\0\0", 8) != 0) continue;
+        uint32_t hlen = 0;
+        ifs.read(reinterpret_cast<char*>(&hlen), 4);
+        if (ifs.gcount() != 4 || hlen == 0 || hlen > 65536) continue;
+        std::string hjson(hlen, '\0');
+        ifs.read(hjson.data(), hlen);
+        if (static_cast<uint32_t>(ifs.gcount()) != hlen) continue;
+        uint32_t slen = 0;
+        ifs.read(reinterpret_cast<char*>(&slen), 4);
+        if (ifs.gcount() != 4) continue;
+        const auto fsz = std::filesystem::file_size(entry.path(), ec);
+        const uint64_t data_off = 16ULL + hlen + slen;
+        const uint32_t total_frames = (!ec && fsz > data_off) ? static_cast<uint32_t>((fsz - data_off) / 4ULL) : 0;
+        try {
+            const auto j = nlohmann::json::parse(hjson);
+            ReplayEntry r;
+            r.id = entry.path().stem().string();
+            r.file_path = entry.path().string();
+            r.game = j.value("game", std::string("SNES"));
+            r.p1_name = j.value("p1", std::string("P1"));
+            r.p2_name = j.value("p2", std::string("P2"));
+            r.timestamp = j.value("ts", std::string(""));
+            r.emulator = "bsnes";
+            r.total_frames = total_frames;
+            out.push_back(std::move(r));
+        } catch (...) {
         }
+    }
+    std::sort(out.begin(), out.end(), [](const ReplayEntry& a, const ReplayEntry& b) {
+        return a.id > b.id;
+    });
+}
+
+void render_replays_modal(LobbyState& state, const ThemePalette& theme, const ModalCallbacks& callbacks) {
+    static bool scanned = false;
+    static char rep_filter[128] = {};
+    center_next_modal(740.0f, 470.0f);
+    bool open = true;
+    const int lang = state.profile.language_idx;
+    if (ImGui::BeginPopupModal("Replays Browser##Modal7", &open, ImGuiWindowFlags_NoResize)) {
+        if (!scanned) {
+            scan_local_replays(state.replays);
+            scanned = true;
+        }
+        ImGui::TextColored(theme.accent, "%s (%zu)",
+            tr(lang, "SAVED REPLAYS (.SBREP)", "REPLAYS SALVOS (.SBREP)", "REPLAYS GUARDADOS (.SBREP)"),
+            state.replays.size());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr(lang, "Refresh##RepRef", "Atualizar##RepRef", "Actualizar##RepRef"))) {
+            scan_local_replays(state.replays);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr(lang, "Open Folder##RepDir", "Abrir Pasta##RepDir", "Abrir Carpeta##RepDir"))) {
+            std::error_code ec;
+            const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+            std::filesystem::create_directories(rep_dir, ec);
+#ifdef _WIN32
+            ShellExecuteA(nullptr, "open", rep_dir.string().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(200.0f);
+        ImGui::InputTextWithHint("##RepFilter", tr(lang, "Filter game or player...", "Filtrar jogo ou jogador...", "Filtrar juego o jugador..."), rep_filter, sizeof(rep_filter));
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        auto matches_filter = [](const ReplayEntry& r, const char* q) -> bool {
+            if (!q || q[0] == '\0') return true;
+            auto lower = [](std::string s) {
+                for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return s;
+            };
+            const std::string lq = lower(q);
+            return lower(r.game).find(lq) != std::string::npos ||
+                   lower(r.p1_name).find(lq) != std::string::npos ||
+                   lower(r.p2_name).find(lq) != std::string::npos;
+        };
+
+        ImGui::BeginChild("##ReplaysList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 46.0f), true);
+        if (state.replays.empty()) {
+            ImGui::TextColored(theme.muted, "%s", tr(lang,
+                "No replays yet. Online, KOTH, Offline & Speedrun matches are recorded automatically into replays/!",
+                "Nenhum replay ainda. Partidas Online, KOTH, Offline e Speedrun são gravadas automaticamente em replays/!",
+                "Aún no hay replays. ¡Las partidas Online, KOTH, Offline y Speedrun se graban automáticamente en replays/!"));
+        } else {
+            std::string delete_path;
+            for (const auto& rep : state.replays) {
+                if (!matches_filter(rep, rep_filter)) continue;
+                ImGui::PushID(rep.id.c_str());
+                const bool is_sr = (rep.p2_name == "Speedrun");
+                const bool is_off = (rep.p2_name == "Offline");
+                const char* badge = is_sr ? "[SPEEDRUN]" : (is_off ? "[OFFLINE]" : "[ONLINE]");
+                const ImVec4 badge_col = is_sr ? theme.accent : (is_off ? theme.muted : theme.green);
+
+                const uint32_t total_sec = rep.total_frames / 60u;
+                char dur[16];
+                std::snprintf(dur, sizeof(dur), "%02u:%02u", total_sec / 60u, total_sec % 60u);
+                ImGui::TextColored(badge_col, "%s", badge);
+                ImGui::SameLine();
+                ImGui::TextColored(theme.text, "%s",
+                    (is_sr || is_off)
+                        ? rep.p1_name.c_str()
+                        : (rep.p1_name + " vs " + rep.p2_name).c_str());
+                ImGui::SameLine();
+                ImGui::TextColored(theme.sub, " | %s | %s | %s", rep.game.c_str(), dur, rep.timestamp.c_str());
+
+                const float right_x = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 160.0f;
+                if (right_x > ImGui::GetCursorPosX() + 8.0f) ImGui::SameLine(right_x);
+                else ImGui::SameLine();
+
+                ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
+                if (ImGui::SmallButton(tr(lang, "Watch##RepWatch", "Assistir##RepWatch", "Ver##RepWatch"))) {
+                    if (callbacks.on_play_replay) callbacks.on_play_replay(rep);
+                    state.active_modal = ModalType::None;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::PopStyleColor(2);
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Button, theme.card_bg);
+                ImGui::PushStyleColor(ImGuiCol_Text, theme.red);
+                if (ImGui::SmallButton(tr(lang, "Delete##RepDel", "Excluir##RepDel", "Borrar##RepDel"))) {
+                    delete_path = rep.file_path;
+                }
+                ImGui::PopStyleColor(2);
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+            if (!delete_path.empty()) {
+                std::error_code ec;
+                std::filesystem::remove(delete_path, ec);
+                scan_local_replays(state.replays);
+            }
+        }
+        ImGui::EndChild();
 
         ImGui::Spacing();
-        ImGui::Separator();
-        if (ImGui::Button("Close", ImVec2(120.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Close##RepClose", "Fechar##RepClose", "Cerrar##RepClose"), ImVec2(120.0f, 34.0f))) {
+            scanned = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    } else {
+        scanned = false;
     }
     if (!open) {
+        scanned = false;
         state.active_modal = ModalType::None;
     }
 }
@@ -1330,13 +1527,14 @@ void render_play_offline_modal(
         static int last_scanned_emu = -1;
         static std::vector<std::string> scanned_roms;
         static char custom_rom[512] = {};
+        const int lang = state.profile.language_idx;
 
         const auto& emus = registry.emulators();
         if (emus.empty()) {
-            ImGui::TextColored(theme.red, "No emulators configured. Add one in Settings -> Emulators.");
+            ImGui::TextColored(theme.red, "%s", tr(lang, "No emulators configured in emulators.json.", "Nenhum emulador configurado em emulators.json.", "No hay emuladores configurados en emulators.json."));
         } else {
             emu_idx = std::clamp(emu_idx, 0, static_cast<int>(emus.size()) - 1);
-            if (ImGui::BeginCombo("Emulator", emus[emu_idx].name.c_str())) {
+            if (ImGui::BeginCombo(tr(lang, "Emulator", "Emulador", "Emulador"), emus[emu_idx].name.c_str())) {
                 for (int i = 0; i < static_cast<int>(emus.size()); ++i) {
                     const bool sel = (emu_idx == i);
                     if (ImGui::Selectable(emus[i].name.c_str(), sel)) {
@@ -1355,18 +1553,19 @@ void render_play_offline_modal(
             }
 
             ImGui::SameLine();
-            if (ImGui::Button("Refresh ROMs")) {
+            if (ImGui::Button(tr(lang, "Refresh ROMs##OffRef", "Atualizar ROMs##OffRef", "Actualizar ROMs##OffRef"))) {
                 scanned_roms = registry.scan_roms(emus[emu_idx]);
                 rom_idx = -1;
             }
 
             ImGui::Spacing();
-            ImGui::TextColored(theme.sub, "ROMs in %s",
-                emus[emu_idx].roms_dir.empty() ? "(ROMs folder not set — configure in Settings -> Emulators)" : emus[emu_idx].roms_dir.c_str());
+            ImGui::TextColored(theme.sub, "%s: %s",
+                tr(lang, "ROMs folder", "Pasta de ROMs", "Carpeta de ROMs"),
+                emus[emu_idx].roms_dir.empty() ? tr(lang, "(not set)", "(não definida)", "(no definida)") : emus[emu_idx].roms_dir.c_str());
 
             ImGui::BeginChild("##OfflineRomList", ImVec2(0.0f, 220.0f), true);
             if (scanned_roms.empty()) {
-                ImGui::TextColored(theme.muted, "No ROMs found. Set ROMs Folder in Settings -> Emulators or enter a path below.");
+                ImGui::TextColored(theme.muted, "%s", tr(lang, "No ROMs found. Browse a ROM file below.", "Nenhuma ROM encontrada. Selecione uma ROM abaixo.", "No se encontraron ROMs. Selecciona una ROM abajo."));
             } else {
                 for (int i = 0; i < static_cast<int>(scanned_roms.size()); ++i) {
                     const std::string fname = std::filesystem::path(scanned_roms[i]).filename().string();
@@ -1379,9 +1578,9 @@ void render_play_offline_modal(
             ImGui::EndChild();
 
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 165.0f);
-            ImGui::InputTextWithHint("##OfflineRomPath", "Optional ROM path (.sfc / .smc / .zip)...", custom_rom, sizeof(custom_rom));
+            ImGui::InputTextWithHint("##OfflineRomPath", tr(lang, "Optional ROM path (.sfc / .smc / .zip)...", "Caminho opcional da ROM (.sfc / .smc / .zip)...", "Ruta opcional de la ROM (.sfc / .smc / .zip)..."), custom_rom, sizeof(custom_rom));
             ImGui::SameLine();
-            if (ImGui::Button("Browse ROM...")) {
+            if (ImGui::Button(tr(lang, "Browse ROM...##OffBr", "Procurar ROM...##OffBr", "Buscar ROM...##OffBr"))) {
                 std::string chosen;
                 if (browse_open_file(chosen, "Select ROM File", "ROM Files (*.sfc;*.smc;*.zip;*.7z)\0*.sfc;*.smc;*.zip;*.7z\0All Files (*.*)\0*.*\0")) {
                     std::snprintf(custom_rom, sizeof(custom_rom), "%s", chosen.c_str());
@@ -1389,12 +1588,12 @@ void render_play_offline_modal(
             }
 
             if (emus[emu_idx].executable_path.empty()) {
-                ImGui::TextColored(theme.red, "Executable path not set! Click 'Configure Emulator...' to browse for it.");
+                ImGui::TextColored(theme.red, "%s", tr(lang, "Emulator executable not found. Check emulators.json.", "Executável do emulador não encontrado. Verifique emulators.json.", "No se encontró el ejecutable del emulador. Revisa emulators.json."));
             }
 
             ImGui::Spacing();
             ImGui::Separator();
-            if (ImGui::Button("Launch Offline", ImVec2(150.0f, 34.0f))) {
+            if (ImGui::Button(tr(lang, "Launch Offline##OffGo", "Jogar Offline##OffGo", "Jugar Offline##OffGo"), ImVec2(150.0f, 34.0f))) {
                 if (callbacks.on_launch_offline) {
                     callbacks.on_launch_offline(emus[emu_idx].id, custom_rom);
                 }
@@ -1404,11 +1603,7 @@ void render_play_offline_modal(
                 }
             }
             ImGui::SameLine();
-            if (ImGui::Button("Configure Emulator...", ImVec2(170.0f, 34.0f))) {
-                state.active_modal = ModalType::Settings;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Close", ImVec2(100.0f, 34.0f))) {
+            if (ImGui::Button(tr(lang, "Close##OffCls", "Fechar##OffCls", "Cerrar##OffCls"), ImVec2(100.0f, 34.0f))) {
                 state.active_modal = ModalType::None;
                 ImGui::CloseCurrentPopup();
             }
@@ -1637,12 +1832,12 @@ void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const M
     ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(760.0f, 620.0f), ImGuiCond_FirstUseEver);
     bool open = true;
-    const std::string title = "Live Spectate — " + state.spectate.p1_name + " vs " + state.spectate.p2_name + "##Modal10";
-    if (ImGui::BeginPopupModal(title.c_str(), &open, 0)) {
+    if (ImGui::BeginPopupModal("Live Spectate##Modal10", &open, 0)) {
+        const int lang = state.profile.language_idx;
         ImGui::TextColored(theme.text, "%s vs %s", state.spectate.p1_name.c_str(), state.spectate.p2_name.c_str());
         ImGui::SameLine();
         ImGui::TextColored(theme.sub, "• %s", state.spectate.game.c_str());
-        const std::string spec_txt = "Watching: " + std::to_string(state.spectate.spectator_count);
+        const std::string spec_txt = std::string(tr(lang, "Watching", "Assistindo", "Viendo")) + ": " + std::to_string(state.spectate.spectator_count);
         const float sw = ImGui::CalcTextSize(spec_txt.c_str()).x;
         ImGui::SameLine(std::max(10.0f, ImGui::GetWindowWidth() - sw - 20.0f));
         ImGui::TextColored(theme.accent, "%s", spec_txt.c_str());
@@ -1674,7 +1869,7 @@ void render_spectate_modal(LobbyState& state, const ThemePalette& theme, const M
         ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 14.0f);
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button("Close", ImVec2(120.0f, 30.0f))) {
+        if (ImGui::Button(tr(lang, "Close##SpecCls", "Fechar##SpecCls", "Cerrar##SpecCls"), ImVec2(120.0f, 30.0f))) {
             if (callbacks.on_close_spectate) callbacks.on_close_spectate();
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
@@ -1737,8 +1932,7 @@ void render_active_modal(
             render_host_match_modal(state, atlas, theme, callbacks);
             break;
         case ModalType::LiveSpectate: {
-            const std::string title = "Live Spectate — " + state.spectate.p1_name + " vs " + state.spectate.p2_name + "##Modal10";
-            ImGui::OpenPopup(title.c_str());
+            ImGui::OpenPopup("Live Spectate##Modal10");
             render_spectate_modal(state, theme, callbacks);
             break;
         }

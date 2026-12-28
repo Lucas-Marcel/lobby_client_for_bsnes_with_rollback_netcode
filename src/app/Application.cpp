@@ -113,6 +113,11 @@ void load_persisted_profile(ui::LobbyState& lobby) {
         lobby.profile.challenge_sound = j.value("challenge_sound", lobby.profile.challenge_sound);
         lobby.profile.default_delay = std::clamp(j.value("default_delay", lobby.profile.default_delay), 0, 8);
         lobby.profile.language_idx = std::clamp(j.value("language_idx", lobby.profile.language_idx), 0, 2);
+        lobby.profile.voice_ptt_mode = j.value("voice_ptt_mode", lobby.profile.voice_ptt_mode);
+        lobby.profile.voice_ptt_vk = j.value("voice_ptt_vk", lobby.profile.voice_ptt_vk);
+        lobby.profile.voice_volume = std::clamp(j.value("voice_volume", lobby.profile.voice_volume), 0.0f, 2.0f);
+        lobby.profile.voice_input_device = j.value("voice_input_device", lobby.profile.voice_input_device);
+        lobby.profile.voice_output_device = j.value("voice_output_device", lobby.profile.voice_output_device);
     } catch (...) {
     }
 }
@@ -131,7 +136,12 @@ void save_persisted_profile(const ui::UserProfile& profile) {
             {"available", profile.available},
             {"challenge_sound", profile.challenge_sound},
             {"default_delay", profile.default_delay},
-            {"language_idx", profile.language_idx}
+            {"language_idx", profile.language_idx},
+            {"voice_ptt_mode", profile.voice_ptt_mode},
+            {"voice_ptt_vk", profile.voice_ptt_vk},
+            {"voice_volume", profile.voice_volume},
+            {"voice_input_device", profile.voice_input_device},
+            {"voice_output_device", profile.voice_output_device}
         };
         std::ofstream ofs(p, std::ios::trunc);
         if (ofs.is_open()) {
@@ -144,18 +154,28 @@ void save_persisted_profile(const ui::UserProfile& profile) {
 } // namespace
 
 Application::Application()
-    : m_lobby(ui::LobbyState::create_preview_state())
-    , m_core(std::make_unique<CoreHost>())
-    , m_netcode(std::make_unique<RollbackSession>()) {}
+    : m_lobby(ui::LobbyState::create_preview_state()) {}
 
 Application::~Application() {
+    if (m_active_emu_process) {
+#ifdef _WIN32
+        CloseHandle(static_cast<HANDLE>(m_active_emu_process));
+#endif
+        m_active_emu_process = nullptr;
+    }
+    if (m_offline_emu_process) {
+#ifdef _WIN32
+        CloseHandle(static_cast<HANDLE>(m_offline_emu_process));
+#endif
+        m_offline_emu_process = nullptr;
+    }
+    if (m_spectate_emu_process) {
+#ifdef _WIN32
+        CloseHandle(static_cast<HANDLE>(m_spectate_emu_process));
+#endif
+        m_spectate_emu_process = nullptr;
+    }
     close_chat_bridge();
-    if (m_netcode) {
-        m_netcode->stop();
-    }
-    if (m_core) {
-        m_core->unload();
-    }
     if (m_audio_device != 0) {
         SDL_CloseAudioDevice(m_audio_device);
         m_audio_device = 0;
@@ -356,7 +376,7 @@ bool Application::init(const std::string& title, int width, int height) {
     netcode::LobbyClientCallbacks net_cb;
     net_cb.on_incoming_challenge = [this](const ui::IncomingChallenge& inc) {
         const int lang = m_lobby.profile.language_idx;
-        if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
+        if (!m_updater.verify_latest_build_async(m_lobby.profile.server_host)) {
             m_update_prompted = true;
             m_lobby.active_modal = ui::ModalType::AutoUpdater;
             if (m_lobby_client.is_connected()) {
@@ -384,6 +404,21 @@ bool Application::init(const std::string& title, int width, int height) {
             }
         }
         m_lobby.active_modal = ui::ModalType::IncomingChallenge;
+#ifdef _WIN32
+        if (m_window) {
+            SDL_SysWMinfo wmInfo{};
+            SDL_VERSION(&wmInfo.version);
+            if (SDL_GetWindowWMInfo(m_window, &wmInfo)) {
+                FLASHWINFO fi{};
+                fi.cbSize = sizeof(fi);
+                fi.hwnd = wmInfo.info.win.window;
+                fi.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
+                fi.uCount = 5;
+                fi.dwTimeout = 0;
+                FlashWindowEx(&fi);
+            }
+        }
+#endif
         play_challenge_sound();
     };
     net_cb.on_system_message = [this](const std::string& msg) {
@@ -465,6 +500,33 @@ bool Application::init(const std::string& title, int width, int height) {
             params.p1_name = info.opponent_name;
             params.p2_name = m_lobby.profile.nickname;
         }
+        {
+            std::error_code ec;
+            const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+            std::filesystem::create_directories(rep_dir, ec);
+            auto safe_part = [](const std::string& s) {
+                std::string out;
+                for (char c : s) {
+                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') out.push_back(c);
+                    else if (c == ' ') out.push_back('_');
+                }
+                if (out.size() > 28) out.resize(28);
+                return out.empty() ? std::string("match") : out;
+            };
+            const std::time_t now_t = std::time(nullptr);
+            std::tm tm_now{};
+#ifdef _WIN32
+            localtime_s(&tm_now, &now_t);
+#else
+            localtime_r(&now_t, &tm_now);
+#endif
+            char ts_buf[32] = {};
+            std::snprintf(ts_buf, sizeof(ts_buf), "%04d%02d%02d_%02d%02d%02d",
+                tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+            const std::string gstem = std::filesystem::path(info.game).stem().string();
+            params.replay_out_path = (rep_dir / (std::string(ts_buf) + "_" + safe_part(gstem) + "_" + safe_part(params.p1_name) + "_vs_" + safe_part(params.p2_name) + ".sbrep")).string();
+        }
 
         // Pre-punch NAT pinhole / register with UDP relay before spawning the emulator
         netcode::LobbyClient::punch_peer(
@@ -476,13 +538,28 @@ bool Application::init(const std::string& title, int width, int height) {
         );
 
         std::string err;
-        if (m_emulators.launch_netplay(*cfg, params, err, &m_active_emu_process)) {
+        void* spawned = nullptr;
+        if (m_emulators.launch_netplay(*cfg, params, err, &spawned)) {
+            if (m_active_emu_process) {
+                core::EmulatorRegistry::poll_process_exited(m_active_emu_process);
+#ifdef _WIN32
+                if (m_active_emu_process) {
+                    CloseHandle(static_cast<HANDLE>(m_active_emu_process));
+                    m_active_emu_process = nullptr;
+                }
+#endif
+            }
+            m_active_emu_process = spawned;
             m_lobby.is_hosting = false;
             m_lobby.hosted_game.clear();
             m_lobby.match_room = ui::MatchRoomState{};
             m_opponent_already_disconnected = false;
             m_lobby_client.set_in_match(true);
             open_chat_bridge(info.local_port);
+            if (!m_lobby.profile.server_host.empty() && !params.p1_name.empty()) {
+                m_voice.start(m_lobby.profile.server_host, 7006, params.p1_name, m_lobby.profile.nickname);
+                m_lobby.voice.room_label = params.p1_name + " vs " + params.p2_name;
+            }
             push_system_chat(
                 "Match started [" + info.mode + "] (" + cfg->name + " • " +
                 info.role + " vs " + info.opponent_name + " @ " +
@@ -501,7 +578,25 @@ bool Application::init(const std::string& title, int width, int height) {
     apply_dark_titlebar(m_window);
 #endif
     m_updater.start_check(m_lobby.profile.server_host);
+    m_upnp.start_mapping(7000, "Super Bbattle");
     m_lobby.rompack_configured = m_rompack_sync.is_configured();
+    m_translated_sync.configure_files("rompack_translated_url.txt", "rompack_translated_state.txt");
+    if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+        if (m_lobby.rompack_configured) {
+            m_rompack_sync.start_sync(cfg->roms_dir, false);
+        }
+        if (m_translated_sync.is_configured() && !cfg->roms_dir.empty()) {
+            const std::string tr_dir = (std::filesystem::path(cfg->roms_dir) / "Traduzidas").string();
+            m_translated_sync.start_sync(tr_dir, false);
+        }
+    }
+
+    m_voice.set_ptt_mode(m_lobby.profile.voice_ptt_mode);
+    m_voice.set_ptt_vk(m_lobby.profile.voice_ptt_vk);
+    m_voice.set_volume(m_lobby.profile.voice_volume);
+    m_voice.set_devices(m_lobby.profile.voice_input_device, m_lobby.profile.voice_output_device);
+    m_lobby.voice.ptt_mode = m_lobby.profile.voice_ptt_mode;
+    m_lobby.voice.volume = m_lobby.profile.voice_volume;
 
     m_running = true;
     return true;
@@ -584,16 +679,35 @@ void Application::update(double /*dt_seconds*/) {
     poll_spectate();
     {
         const auto rst = m_rompack_sync.state();
-        m_lobby.rompack_busy = (rst == netcode::RomPackState::Checking ||
+        const auto tst = m_translated_sync.state();
+        const bool main_busy = (rst == netcode::RomPackState::Checking ||
                                 rst == netcode::RomPackState::Downloading ||
                                 rst == netcode::RomPackState::Extracting);
-        m_lobby.rompack_status = m_rompack_sync.status_message();
+        const bool tr_busy = (tst == netcode::RomPackState::Checking ||
+                              tst == netcode::RomPackState::Downloading ||
+                              tst == netcode::RomPackState::Extracting);
+        m_lobby.rompack_busy = main_busy || tr_busy;
+        m_lobby.rompack_status = main_busy
+            ? m_rompack_sync.status_message()
+            : (tr_busy ? (std::string("[Traduzidas] ") + m_translated_sync.status_message()) : m_rompack_sync.status_message());
         bool sync_ok = false;
         std::string sync_msg;
         if (m_rompack_sync.consume_finished(sync_ok, sync_msg)) {
+            m_emulators.invalidate_rom_cache("bsnes");
             m_lobby.rompack_sync_rev++;
             if (!sync_msg.empty()) {
                 push_system_chat(sync_msg);
+            }
+        }
+    }
+    {
+        bool tr_ok = false;
+        std::string tr_msg;
+        if (m_translated_sync.consume_finished(tr_ok, tr_msg)) {
+            m_emulators.invalidate_rom_cache("bsnes");
+            m_lobby.rompack_sync_rev++;
+            if (!tr_msg.empty()) {
+                push_system_chat(std::string("[Traduzidas] ") + tr_msg);
             }
         }
     }
@@ -602,6 +716,7 @@ void Application::update(double /*dt_seconds*/) {
     }
     if (core::EmulatorRegistry::poll_process_exited(m_active_emu_process)) {
         close_chat_bridge();
+        m_voice.stop();
         m_lobby_client.set_in_match(false);
         if (!m_opponent_already_disconnected) {
             m_lobby_client.send_match_chat("__BSNES_APP_CLOSED__");
@@ -611,24 +726,102 @@ void Application::update(double /*dt_seconds*/) {
         m_lobby_client.send_status(m_lobby.profile.available);
         push_system_chat("Emulator exited — returned to lobby.");
     }
-    if (core::EmulatorRegistry::poll_process_exited(m_offline_emu_process)) {
-        if (m_offline_emu_speedrun_active) {
-            const uint64_t run_ms = m_lobby.speedrun_timer.elapsed_ms();
-            if (m_lobby.speedrun_timer.running) {
-                m_lobby.speedrun_timer.pause();
+    if (core::EmulatorRegistry::poll_process_exited(m_spectate_emu_process)) {
+        close_chat_bridge();
+        m_voice.stop();
+        m_spectating_p1.clear();
+        m_lobby_client.send_spectate_leave();
+    }
+    m_lobby.voice.active = m_voice.is_active();
+    if (m_lobby.voice.active) {
+        m_lobby.voice.mic_muted = m_voice.is_mic_muted();
+        m_lobby.voice.deafened = m_voice.is_deafened();
+        m_lobby.voice.ptt_mode = m_voice.is_ptt_mode();
+        m_lobby.voice.transmitting = m_voice.is_transmitting();
+        m_lobby.voice.volume = m_voice.volume();
+        m_lobby.voice.mic_level = m_voice.mic_level();
+        m_lobby.voice.peer_count = m_voice.peer_count();
+        m_lobby.voice.speakers = m_voice.active_speakers();
+    } else {
+        m_lobby.voice.transmitting = false;
+        m_lobby.voice.mic_level = 0.0f;
+        m_lobby.voice.peer_count = 0;
+        m_lobby.voice.speakers.clear();
+    }
+    auto read_emu_speedrun_result = [&](uint64_t& out_ms, bool& out_saved) -> bool {
+        if (m_speedrun_result_path.empty()) return false;
+        std::ifstream rf(m_speedrun_result_path);
+        if (!rf.is_open()) return false;
+        uint64_t ms = 0;
+        bool saved = false;
+        std::string line;
+        while (std::getline(rf, line)) {
+            if (line.rfind("ms=", 0) == 0) {
+                ms = std::strtoull(line.c_str() + 3, nullptr, 10);
+            } else if (line.rfind("saved=", 0) == 0) {
+                saved = (std::atoi(line.c_str() + 6) != 0);
             }
-            if (run_ms > 0 && !m_lobby.speedrun_active_game.empty()) {
+        }
+        out_ms = ms;
+        out_saved = saved;
+        return ms > 0;
+    };
+
+    auto save_speedrun_entry = [&](uint64_t ms, const char* chat_prefix) {
+        static const char* const kCats[] = {"Any%", "100%", "Warpless", "All Stages"};
+        std::string cat = "Any%";
+        if (m_lobby.speedrun_category_idx >= 0 && m_lobby.speedrun_category_idx < 4) {
+            cat = kCats[m_lobby.speedrun_category_idx];
+        } else if (m_lobby.speedrun_custom_category[0] != '\0') {
+            cat = m_lobby.speedrun_custom_category;
+        }
+        ui::SpeedrunEntry entry;
+        entry.id = core::generate_speedrun_id();
+        entry.game = m_lobby.speedrun_active_game;
+        entry.category = cat;
+        entry.runner = m_lobby.profile.nickname.empty() ? std::string("Player") : m_lobby.profile.nickname;
+        entry.country = m_lobby.profile.country.empty() ? std::string("BR") : m_lobby.profile.country;
+        entry.time_ms = ms;
+        entry.recorded_at = core::current_timestamp_str();
+        entry.notes = m_lobby.speedrun_notes;
+        m_lobby.speedruns.push_back(entry);
+        core::save_speedruns(m_lobby.speedruns);
+        m_lobby_client.send_speedrun_submit(entry);
+        m_lobby.speedrun_feedback = "Saved: " + core::format_run_time_ms(ms) + " (" + cat + ")";
+        m_lobby.speedrun_feedback_error = false;
+        push_system_chat(std::string(chat_prefix) + " (" + m_lobby.speedrun_active_game + " " + cat + "): " + core::format_run_time_ms(ms));
+    };
+
+    if (m_offline_emu_process != nullptr && m_offline_emu_speedrun_active && !m_offline_emu_speedrun_saved) {
+        uint64_t emu_ms = 0;
+        bool emu_saved = false;
+        if (read_emu_speedrun_result(emu_ms, emu_saved) && emu_saved && !m_lobby.speedrun_active_game.empty()) {
+            m_offline_emu_speedrun_saved = true;
+            save_speedrun_entry(emu_ms, "Speedrun saved from emulator");
+        }
+    }
+
+    if (core::EmulatorRegistry::poll_process_exited(m_offline_emu_process)) {
+        if (m_offline_emu_speedrun_active && !m_offline_emu_speedrun_saved) {
+            uint64_t emu_ms = 0;
+            bool emu_saved = false;
+            const bool has_emu = read_emu_speedrun_result(emu_ms, emu_saved);
+            if (has_emu && emu_saved && !m_lobby.speedrun_active_game.empty()) {
+                save_speedrun_entry(emu_ms, "Speedrun saved from emulator");
+            } else if (has_emu && emu_ms > 0 && !m_lobby.speedrun_active_game.empty()) {
                 m_lobby.speedrun_save_prompt_game = m_lobby.speedrun_active_game;
-                m_lobby.speedrun_save_prompt_ms = run_ms;
+                m_lobby.speedrun_save_prompt_ms = emu_ms;
                 m_lobby.speedrun_save_prompt_open = true;
                 m_lobby.active_tab = ui::MainTab::Speedrun;
-                push_system_chat("Speedrun finished/paused at " + core::format_run_time_ms(run_ms) + " — confirm save in Speedrun tab.");
+                push_system_chat("Speedrun finished at " + core::format_run_time_ms(emu_ms) + " — confirm save in Speedrun tab.");
             }
         }
         m_offline_emu_speedrun_active = false;
+        m_offline_emu_speedrun_saved = false;
     }
 #ifdef _WIN32
-    if (m_offline_emu_process != nullptr || m_lobby.speedrun_timer.running) {
+    // When running in-emulator speedrun mode (--speedrun), bsnes owns F8/F10/F11 with frame-accurate timing.
+    if (!m_offline_emu_speedrun_active && (m_offline_emu_process != nullptr || m_lobby.speedrun_timer.running)) {
         const bool f9_down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
         const bool f10_down = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
         const bool f11_down = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
@@ -645,29 +838,8 @@ void Application::update(double /*dt_seconds*/) {
         if (f11_down && !m_sr_f11_was_down && m_lobby.speedrun_timer.elapsed_ms() > 0 && !m_lobby.speedrun_active_game.empty()) {
             m_lobby.speedrun_timer.pause();
             const uint64_t save_ms = m_lobby.speedrun_timer.elapsed_ms();
-            static const char* const kCats[] = {"Any%", "100%", "Warpless", "All Stages"};
-            std::string cat = "Any%";
-            if (m_lobby.speedrun_category_idx >= 0 && m_lobby.speedrun_category_idx < 4) {
-                cat = kCats[m_lobby.speedrun_category_idx];
-            } else if (m_lobby.speedrun_custom_category[0] != '\0') {
-                cat = m_lobby.speedrun_custom_category;
-            }
-            ui::SpeedrunEntry entry;
-            entry.id = core::generate_speedrun_id();
-            entry.game = m_lobby.speedrun_active_game;
-            entry.category = cat;
-            entry.runner = m_lobby.profile.nickname.empty() ? std::string("Player") : m_lobby.profile.nickname;
-            entry.country = m_lobby.profile.country.empty() ? std::string("BR") : m_lobby.profile.country;
-            entry.time_ms = save_ms;
-            entry.recorded_at = core::current_timestamp_str();
-            entry.notes = m_lobby.speedrun_notes;
-            m_lobby.speedruns.push_back(entry);
-            core::save_speedruns(m_lobby.speedruns);
-            m_lobby_client.send_speedrun_submit(entry);
-            m_lobby.speedrun_feedback = "Saved: " + core::format_run_time_ms(save_ms) + " (" + cat + ")";
-            m_lobby.speedrun_feedback_error = false;
+            save_speedrun_entry(save_ms, "Speedrun saved");
             m_offline_emu_speedrun_active = false;
-            push_system_chat("Speedrun saved (" + m_lobby.speedrun_active_game + " " + cat + "): " + core::format_run_time_ms(save_ms));
         }
         m_sr_f9_was_down = f9_down;
         m_sr_f10_was_down = f10_down;
@@ -678,9 +850,6 @@ void Application::update(double /*dt_seconds*/) {
         m_sr_f11_was_down = false;
     }
 #endif
-    if (m_netcode && m_core && m_netcode->is_active()) {
-        m_netcode->advance_frame(*m_core, 0);
-    }
 }
 
 void Application::render() {
@@ -697,7 +866,7 @@ void Application::render() {
     const ui::ThemePalette& theme = ui::get_theme(m_lobby.profile.theme_idx);
 
     auto ensure_up_to_date = [&]() -> bool {
-        if (!m_updater.verify_latest_build(m_lobby.profile.server_host)) {
+        if (!m_updater.verify_latest_build_async(m_lobby.profile.server_host)) {
             const int lang = m_lobby.profile.language_idx;
             push_system_chat(ui::tr(lang,
                 "Update required before playing online. Please update the client.",
@@ -714,15 +883,71 @@ void Application::render() {
     lobby_cb.on_play_offline = [this]() {
         m_lobby.active_modal = ui::ModalType::PlayOffline;
     };
-    lobby_cb.on_launch_rom_offline = [this](const std::string& rom_path, const std::string& game_name) {
+    lobby_cb.on_open_input_settings = [this]() {
+        const auto* cfg = m_emulators.find_by_id("bsnes");
+        if (!cfg) {
+            m_lobby.active_modal = ui::ModalType::ControllerConfig;
+            return;
+        }
+        std::string err;
+        if (m_emulators.launch_offline(*cfg, "", err, nullptr, "--input-settings")) {
+            push_system_chat(ui::tr(m_lobby.profile.language_idx,
+                "Opened bsnes Input Settings.",
+                "Configurações de controle do bsnes abertas.",
+                "Configuración de mando de bsnes abierta."));
+        } else {
+            push_system_chat("Failed to open bsnes Input Settings: " + err);
+            m_lobby.active_modal = ui::ModalType::ControllerConfig;
+        }
+    };
+    lobby_cb.on_launch_rom_offline = [this](const std::string& rom_path, const std::string& game_name, bool speedrun_mode) {
         const auto* cfg = m_emulators.find_by_id("bsnes");
         if (!cfg) {
             push_system_chat("bsnes emulator is not configured.");
             return;
         }
+        std::string extra_args;
+        if (speedrun_mode) {
+            m_speedrun_result_path = (core::speedruns_file_path().parent_path() / "speedrun_result.txt").string();
+            std::error_code ec;
+            std::filesystem::remove(m_speedrun_result_path, ec);
+            extra_args = "--speedrun --speedrun-out=\"" + m_speedrun_result_path + "\"";
+        } else {
+            m_speedrun_result_path.clear();
+        }
+        {
+            std::error_code ec;
+            const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+            std::filesystem::create_directories(rep_dir, ec);
+            auto safe_part = [](const std::string& s) {
+                std::string out;
+                for (char c : s) {
+                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') out.push_back(c);
+                    else if (c == ' ') out.push_back('_');
+                }
+                if (out.size() > 28) out.resize(28);
+                return out.empty() ? std::string("game") : out;
+            };
+            const std::time_t now_t = std::time(nullptr);
+            std::tm tm_now{};
+#ifdef _WIN32
+            localtime_s(&tm_now, &now_t);
+#else
+            localtime_r(&now_t, &tm_now);
+#endif
+            char ts_buf[32] = {};
+            std::snprintf(ts_buf, sizeof(ts_buf), "%04d%02d%02d_%02d%02d%02d",
+                tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+            const std::string gstem = std::filesystem::path(rom_path.empty() ? game_name : rom_path).stem().string();
+            const std::string mode_tag = speedrun_mode ? "Speedrun" : "Offline";
+            const std::string rep_path = (rep_dir / (std::string(ts_buf) + "_" + safe_part(gstem) + "_" + safe_part(m_lobby.profile.nickname) + "_" + mode_tag + ".sbrep")).string();
+            if (!extra_args.empty()) extra_args += " ";
+            extra_args += "--replay-out=\"" + rep_path + "\" --netplay-p1=\"" + m_lobby.profile.nickname + "\" --netplay-p2=\"" + mode_tag + "\"";
+        }
         std::string err;
         void* spawned = nullptr;
-        if (m_emulators.launch_offline(*cfg, rom_path, err, &spawned)) {
+        if (m_emulators.launch_offline(*cfg, rom_path, err, &spawned, extra_args)) {
             if (m_offline_emu_process) {
                 core::EmulatorRegistry::poll_process_exited(m_offline_emu_process);
 #ifdef _WIN32
@@ -733,15 +958,16 @@ void Application::render() {
 #endif
             }
             m_offline_emu_process = spawned;
-            if (m_lobby.speedrun_auto_start) {
+            if (speedrun_mode) {
                 m_lobby.speedrun_active_game = std::filesystem::path(game_name).stem().string();
                 m_lobby.speedrun_save_prompt_open = false;
                 m_lobby.speedrun_timer.reset();
-                m_lobby.speedrun_timer.start();
                 m_offline_emu_speedrun_active = true;
-                push_system_chat("Launched bsnes (" + game_name + ") — speedrun timer started.");
+                m_offline_emu_speedrun_saved = false;
+                push_system_chat("Launched bsnes (" + game_name + ") — speedrun timer active inside emulator (Frame 1).");
             } else {
                 m_offline_emu_speedrun_active = false;
+                m_offline_emu_speedrun_saved = false;
                 push_system_chat("Launched bsnes (" + game_name + ").");
             }
         } else {
@@ -761,7 +987,7 @@ void Application::render() {
         } else {
             m_lobby.open_hosts.insert(
                 m_lobby.open_hosts.begin(),
-                ui::HostedRoom{"self", m_lobby.profile.nickname, game_name, m_lobby.profile.default_delay, true}
+                ui::HostedRoom{"self", m_lobby.profile.nickname, game_name, m_lobby.profile.default_delay, true, ""}
             );
         }
         push_system_chat("Hosting '" + game_name + "' on bsnes — waiting for an opponent to join...");
@@ -783,6 +1009,17 @@ void Application::render() {
     };
     lobby_cb.on_join_host = [this, ensure_up_to_date](const ui::HostedRoom& host) {
         if (!ensure_up_to_date()) return;
+        if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
+            std::string reason;
+            if (!m_emulators.is_rom_compatible(*cfg, host.game, &reason, host.rom_hash)) {
+                const int lang = m_lobby.profile.language_idx;
+                push_system_chat(std::string(ui::tr(lang,
+                    "Cannot join room: ",
+                    "Não foi possível entrar na sala: ",
+                    "No se puede entrar a la sala: ")) + ui::translate_rom_reason(lang, reason));
+                return;
+            }
+        }
         if (m_lobby_client.is_connected()) {
             m_lobby_client.send_host_join(host.host_id);
         } else {
@@ -849,9 +1086,24 @@ void Application::render() {
     };
     lobby_cb.on_trigger_incoming_challenge = [this]() {
         m_lobby.incoming_challenge = ui::IncomingChallenge{
-            "SubZero_BR", "MAME", "umk3", "FT3", "P2P", 2
+            "self", "SubZero_BR", "MAME", "umk3", "FT3", 3, "P2P", 2, 0, ""
         };
         m_lobby.active_modal = ui::ModalType::IncomingChallenge;
+#ifdef _WIN32
+        if (m_window) {
+            SDL_SysWMinfo wmInfo{};
+            SDL_VERSION(&wmInfo.version);
+            if (SDL_GetWindowWMInfo(m_window, &wmInfo)) {
+                FLASHWINFO fi{};
+                fi.cbSize = sizeof(fi);
+                fi.hwnd = wmInfo.info.win.window;
+                fi.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
+                fi.uCount = 5;
+                fi.dwTimeout = 0;
+                FlashWindowEx(&fi);
+            }
+        }
+#endif
         play_challenge_sound();
     };
     lobby_cb.on_watch_match = [this, ensure_up_to_date](const ui::LiveMatch& match) {
@@ -863,6 +1115,37 @@ void Application::render() {
             m_lobby_client.send_chat(msg);
         } else {
             m_lobby.chat_messages.push_back({current_hhmm(), m_lobby.profile.nickname, msg, false});
+        }
+    };
+    lobby_cb.on_send_channel_chat = [this](const std::string& channel, const std::string& msg) {
+        if (m_lobby_client.is_connected()) {
+            m_lobby_client.send_channel_chat(channel, msg);
+        } else {
+            m_lobby.channel_chats[channel].push_back({current_hhmm(), m_lobby.profile.nickname, msg, false});
+            m_lobby.scroll_channel_chat = true;
+        }
+    };
+    lobby_cb.on_channel_changed = [this](const std::string& channel) {
+        m_lobby_client.send_channel_join(channel);
+        for (auto& p : m_lobby.players) {
+            if (p.is_self) {
+                p.channel = channel;
+                break;
+            }
+        }
+        // Auto-join/leave game room voice chat for both "Jogos" and "Traduzidas" channels
+        // (never interrupts an active match or live spectate voice session).
+        if (!m_active_emu_process && !m_spectate_emu_process) {
+            if (!channel.empty() && !m_lobby.profile.server_host.empty()) {
+                const std::string rkey = "chan:" + channel;
+                if (m_voice.room_key() != rkey && m_voice.start(m_lobby.profile.server_host, 7006, rkey, m_lobby.profile.nickname)) {
+                    m_lobby.voice.room_label = channel;
+                    m_lobby.voice.active = true;
+                }
+            } else if (channel.empty() && m_voice.is_active() && m_voice.room_key().rfind("chan:", 0) == 0) {
+                m_voice.stop();
+                m_lobby.voice.active = false;
+            }
         }
     };
     lobby_cb.on_language_changed = [this](int lang_idx) {
@@ -881,6 +1164,10 @@ void Application::render() {
     lobby_cb.on_sync_rompack = [this]() {
         if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
             m_rompack_sync.start_sync(cfg->roms_dir, true);
+            if (m_translated_sync.is_configured() && !cfg->roms_dir.empty()) {
+                const std::string tr_dir = (std::filesystem::path(cfg->roms_dir) / "Traduzidas").string();
+                m_translated_sync.start_sync(tr_dir, true);
+            }
             push_system_chat("Checking ROM pack for updates...");
         }
     };
@@ -892,6 +1179,57 @@ void Application::render() {
     };
     lobby_cb.on_refresh_speedruns = [this]() {
         m_lobby_client.send_speedrun_list();
+    };
+    lobby_cb.on_voice_toggle_mic = [this](bool muted) {
+        m_voice.set_mic_muted(muted);
+        m_lobby.voice.mic_muted = muted;
+    };
+    lobby_cb.on_voice_toggle_deafen = [this](bool deafened) {
+        m_voice.set_deafened(deafened);
+        m_lobby.voice.deafened = deafened;
+    };
+    lobby_cb.on_voice_toggle_ptt = [this](bool ptt) {
+        m_voice.set_ptt_mode(ptt);
+        m_lobby.voice.ptt_mode = ptt;
+        m_lobby.profile.voice_ptt_mode = ptt;
+        save_persisted_profile(m_lobby.profile);
+    };
+    lobby_cb.on_voice_volume_changed = [this](float vol) {
+        m_voice.set_volume(vol);
+        m_lobby.voice.volume = vol;
+        m_lobby.profile.voice_volume = vol;
+        save_persisted_profile(m_lobby.profile);
+    };
+    lobby_cb.on_voice_leave = [this]() {
+        m_voice.stop();
+        m_lobby.voice.active = false;
+    };
+    lobby_cb.on_voice_join_toggle = [this]() {
+        if (m_voice.is_active()) {
+            m_voice.stop();
+            m_lobby.voice.active = false;
+            return;
+        }
+        if (m_lobby.profile.server_host.empty()) {
+            push_system_chat("Cannot join voice: server host is empty.");
+            return;
+        }
+        std::string room_key = "__global__";
+        std::string label = "Chat Geral";
+        if (m_lobby.active_tab == ui::MainTab::Channels && m_lobby.channel_lobby_open && !m_lobby.channel_lobby_game.empty()) {
+            const std::string gstem = std::filesystem::path(m_lobby.channel_lobby_game).stem().string();
+            if (!gstem.empty()) {
+                room_key = "chan:" + gstem;
+                label = gstem;
+            }
+        } else if (m_lobby.match_room.active && !m_lobby.match_room.host_name.empty()) {
+            room_key = m_lobby.match_room.host_name;
+            label = m_lobby.match_room.host_name;
+        }
+        if (m_voice.start(m_lobby.profile.server_host, 7006, room_key, m_lobby.profile.nickname)) {
+            m_lobby.voice.room_label = label;
+            m_lobby.voice.active = true;
+        }
     };
     lobby_cb.on_koth_create = [this, ensure_up_to_date](const std::string& game, const std::string& /*rom_path*/, int delay, const std::string& mode, int max_players) {
         if (!ensure_up_to_date()) return;
@@ -935,6 +1273,8 @@ void Application::render() {
         save_persisted_profile(m_lobby.profile);
     };
     modal_cb.on_profile_saved = [this]() {
+        m_voice.set_ptt_vk(m_lobby.profile.voice_ptt_vk);
+        m_voice.set_devices(m_lobby.profile.voice_input_device, m_lobby.profile.voice_output_device);
         save_persisted_profile(m_lobby.profile);
         m_lobby_client.send_profile_update(m_lobby);
     };
@@ -987,7 +1327,27 @@ void Application::render() {
             : (std::string(ui::tr(lang, "Declined challenge: ", "Desafio recusado: ", "Desafío rechazado: ")) + reason));
     };
     modal_cb.on_play_replay = [this](const ui::ReplayEntry& rep) {
-        push_system_chat("Replay playback requested: " + rep.id + " (" + rep.game + ").");
+        const auto* cfg = m_emulators.find_by_id("bsnes");
+        if (!cfg) {
+            push_system_chat("bsnes emulator is not configured.");
+            return;
+        }
+        std::string rom_path;
+        if (!m_emulators.has_rom_for_game(*cfg, rep.game, &rom_path)) {
+            push_system_chat("Cannot play replay: ROM not found for '" + rep.game + "'.");
+            return;
+        }
+        if (rep.file_path.empty() || !std::filesystem::exists(rep.file_path)) {
+            push_system_chat("Cannot play replay: file not found.");
+            return;
+        }
+        std::string err;
+        const std::string extra = "--replay=\"" + rep.file_path + "\"";
+        if (m_emulators.launch_offline(*cfg, rom_path, err, nullptr, extra)) {
+            push_system_chat("Playing replay: " + rep.p1_name + " vs " + rep.p2_name + " (" + rep.game + ").");
+        } else {
+            push_system_chat("Replay launch failed: " + err);
+        }
     };
     modal_cb.on_launch_offline = [this](const std::string& emu_id, const std::string& rom_path) {
         const auto* cfg = m_emulators.find_by_id(emu_id);
@@ -996,7 +1356,36 @@ void Application::render() {
             return;
         }
         std::string err;
-        if (m_emulators.launch_offline(*cfg, rom_path, err)) {
+        std::string extra_args;
+        if (!rom_path.empty()) {
+            std::error_code ec;
+            const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+            std::filesystem::create_directories(rep_dir, ec);
+            auto safe_part = [](const std::string& s) {
+                std::string out;
+                for (char c : s) {
+                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') out.push_back(c);
+                    else if (c == ' ') out.push_back('_');
+                }
+                if (out.size() > 28) out.resize(28);
+                return out.empty() ? std::string("game") : out;
+            };
+            const std::time_t now_t = std::time(nullptr);
+            std::tm tm_now{};
+#ifdef _WIN32
+            localtime_s(&tm_now, &now_t);
+#else
+            localtime_r(&now_t, &tm_now);
+#endif
+            char ts_buf[32] = {};
+            std::snprintf(ts_buf, sizeof(ts_buf), "%04d%02d%02d_%02d%02d%02d",
+                tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+            const std::string gstem = std::filesystem::path(rom_path).stem().string();
+            const std::string rep_path = (rep_dir / (std::string(ts_buf) + "_" + safe_part(gstem) + "_" + safe_part(m_lobby.profile.nickname) + "_Offline.sbrep")).string();
+            extra_args = "--replay-out=\"" + rep_path + "\" --netplay-p1=\"" + m_lobby.profile.nickname + "\" --netplay-p2=\"Offline\"";
+        }
+        if (m_emulators.launch_offline(*cfg, rom_path, err, nullptr, extra_args)) {
             push_system_chat("Launched " + cfg->name + " (" + rom_path + ").");
         } else {
             push_system_chat("Launch failed: " + err);
@@ -1027,7 +1416,7 @@ void Application::render() {
         } else {
             m_lobby.open_hosts.insert(
                 m_lobby.open_hosts.begin(),
-                ui::HostedRoom{"self", m_lobby.profile.nickname, draft.game_name, draft.delay_frames, true}
+                ui::HostedRoom{"self", m_lobby.profile.nickname, draft.game_name, draft.delay_frames, true, ""}
             );
         }
         push_system_chat(
@@ -1054,7 +1443,10 @@ void Application::render() {
 }
 
 void Application::play_challenge_sound() {
-    return;
+    if (!m_lobby.profile.challenge_sound) return;
+    if (m_audio_device == 0 || !m_challenge_wav_buf || m_challenge_wav_len == 0) return;
+    SDL_ClearQueuedAudio(m_audio_device);
+    SDL_QueueAudio(m_audio_device, m_challenge_wav_buf, m_challenge_wav_len);
 }
 
 void Application::push_system_chat(const std::string& text) {
@@ -1111,170 +1503,11 @@ void Application::poll_chat_bridge() {
             msg = msg.substr(5);
         }
         if (!msg.empty()) {
-            m_lobby_client.send_match_chat(msg);
+            m_lobby_client.send_match_chat(msg, m_spectating_p1);
         }
     }
 #endif
 }
-
-namespace {
-
-struct SpectateClientState {
-    std::atomic<bool> active{false};
-    std::atomic<bool> stop_requested{false};
-    std::thread worker;
-    std::mutex mtx;
-    bool has_new_frame = false;
-    int width = 0;
-    int height = 0;
-    int spectators = 0;
-    std::string status = "Connecting to live stream...";
-    std::vector<uint32_t> argb;
-    SDL_Texture* tex = nullptr;
-    int tex_w = 0;
-    int tex_h = 0;
-};
-
-SpectateClientState g_spectate;
-
-std::string spectate_url_encode(const std::string& s) {
-    static const char hex[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(s.size() * 3);
-    for (unsigned char c : s) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(static_cast<char>(c));
-        } else {
-            out.push_back('%');
-            out.push_back(hex[(c >> 4) & 0xF]);
-            out.push_back(hex[c & 0xF]);
-        }
-    }
-    return out;
-}
-
-bool spectate_http_get(
-    uintptr_t& sock_handle,
-    const std::string& host,
-    int port,
-    const std::string& path,
-    int& out_status,
-    std::vector<uint8_t>& out_body
-) {
-    out_status = 0;
-    out_body.clear();
-#ifdef _WIN32
-    auto close_sock = [&]() {
-        if (sock_handle != static_cast<uintptr_t>(INVALID_SOCKET)) {
-            closesocket(static_cast<SOCKET>(sock_handle));
-            sock_handle = static_cast<uintptr_t>(INVALID_SOCKET);
-        }
-    };
-    const std::string port_str = std::to_string(port);
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        if (sock_handle == static_cast<uintptr_t>(INVALID_SOCKET)) {
-            struct addrinfo hints{};
-            hints.ai_family = AF_INET;
-            hints.ai_socktype = SOCK_STREAM;
-            struct addrinfo* res = nullptr;
-            if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
-                return false;
-            }
-            SOCKET s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-            if (s == INVALID_SOCKET) {
-                freeaddrinfo(res);
-                return false;
-            }
-            DWORD timeout_ms = 2500;
-            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
-            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
-            int nodelay = 1;
-            setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
-            if (connect(s, res->ai_addr, static_cast<int>(res->ai_addrlen)) != 0) {
-                freeaddrinfo(res);
-                closesocket(s);
-                return false;
-            }
-            freeaddrinfo(res);
-            sock_handle = static_cast<uintptr_t>(s);
-        }
-
-        SOCKET s = static_cast<SOCKET>(sock_handle);
-        const std::string req =
-            "GET " + path + " HTTP/1.1\r\n"
-            "Host: " + host + ":" + port_str + "\r\n"
-            "Connection: keep-alive\r\n\r\n";
-
-        size_t sent = 0;
-        bool ok = true;
-        while (sent < req.size()) {
-            const int n = send(s, req.data() + sent, static_cast<int>(req.size() - sent), 0);
-            if (n <= 0) { ok = false; break; }
-            sent += static_cast<size_t>(n);
-        }
-        if (!ok) { close_sock(); continue; }
-
-        std::vector<uint8_t> raw;
-        raw.reserve(65536);
-        char buf[8192];
-        size_t body_offset = std::string::npos;
-        size_t content_len = 0;
-        const char* hdr_end_seq = "\r\n\r\n";
-
-        for (;;) {
-            const int n = recv(s, buf, sizeof(buf), 0);
-            if (n <= 0) { ok = false; break; }
-            raw.insert(raw.end(), reinterpret_cast<uint8_t*>(buf), reinterpret_cast<uint8_t*>(buf) + n);
-            if (body_offset == std::string::npos) {
-                auto it = std::search(raw.begin(), raw.end(), hdr_end_seq, hdr_end_seq + 4);
-                if (it != raw.end()) {
-                    body_offset = static_cast<size_t>(it - raw.begin()) + 4;
-                    const std::string hdr(raw.begin(), it);
-                    const size_t sp1 = hdr.find(' ');
-                    if (sp1 == std::string::npos) { ok = false; break; }
-                    out_status = std::atoi(hdr.c_str() + sp1 + 1);
-                    size_t cl_pos = hdr.find("Content-Length:");
-                    if (cl_pos == std::string::npos) cl_pos = hdr.find("content-length:");
-                    if (cl_pos != std::string::npos) {
-                        content_len = static_cast<size_t>(std::strtoull(hdr.c_str() + cl_pos + 15, nullptr, 10));
-                    }
-                }
-            }
-            if (body_offset != std::string::npos && raw.size() >= body_offset + content_len) {
-                break;
-            }
-        }
-        if (ok && body_offset != std::string::npos) {
-            if (content_len > 0) {
-                out_body.assign(
-                    raw.begin() + static_cast<ptrdiff_t>(body_offset),
-                    raw.begin() + static_cast<ptrdiff_t>(body_offset + content_len)
-                );
-            }
-            return true;
-        }
-        close_sock();
-    }
-    return false;
-#else
-    (void)sock_handle; (void)host; (void)port; (void)path;
-    return false;
-#endif
-}
-
-uint16_t read_le16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-uint32_t read_le32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-
-} // namespace
 
 void Application::start_spectate(const ui::LiveMatch& match) {
     static auto last_launch = std::chrono::steady_clock::time_point{};
@@ -1303,7 +1536,28 @@ void Application::start_spectate(const ui::LiveMatch& match) {
     params.viewer_name = m_lobby.profile.nickname;
 
     std::string err;
-    if (m_emulators.launch_netplay(*cfg, params, err)) {
+    void* spawned = nullptr;
+    if (m_emulators.launch_netplay(*cfg, params, err, &spawned)) {
+        if (m_spectate_emu_process) {
+            core::EmulatorRegistry::poll_process_exited(m_spectate_emu_process);
+#ifdef _WIN32
+            if (m_spectate_emu_process) {
+                CloseHandle(static_cast<HANDLE>(m_spectate_emu_process));
+                m_spectate_emu_process = nullptr;
+            }
+#endif
+        }
+        if (!m_spectating_p1.empty() && m_spectating_p1 != match.p1_name) {
+            m_lobby_client.send_spectate_leave();
+        }
+        m_spectate_emu_process = spawned;
+        m_spectating_p1 = match.p1_name;
+        open_chat_bridge(7030);
+        m_lobby_client.send_spectate_join(match.p1_name);
+        if (!m_lobby.profile.server_host.empty() && !match.p1_name.empty()) {
+            m_voice.start(m_lobby.profile.server_host, 7006, match.p1_name, m_lobby.profile.nickname);
+            m_lobby.voice.room_label = match.p1_name + " vs " + match.p2_name;
+        }
         last_launch = now;
         push_system_chat("Opening bsnes to spectate " + match.p1_name + " vs " + match.p2_name + " (" + match.game + ")...");
     } else {

@@ -54,12 +54,24 @@ void replace_all(std::string& str, const std::string& from, const std::string& t
     }
 }
 
+#ifdef _WIN32
+std::wstring utf8_to_wide_emu(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    w.pop_back();
+    return w;
+}
+#endif
+
 fs::path get_self_exe_dir() {
 #ifdef _WIN32
-    char buf[MAX_PATH]{};
-    const DWORD len = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+    wchar_t buf[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (len > 0 && len < MAX_PATH) {
-        return fs::path(buf).parent_path();
+        return fs::path(std::wstring(buf, len)).parent_path();
     }
 #endif
     return fs::current_path();
@@ -165,9 +177,9 @@ void EmulatorRegistry::populate_defaults() {
     bsnes.executable_path = find_bsnes_executable();
     bsnes.roms_dir = find_bsnes_roms_dir();
     bsnes.rom_extensions = ".sfc,.smc,.zip";
-    bsnes.offline_args = "\"{rom}\"";
-    bsnes.host_args = "\"{rom}\" --netplay-host={local_port} --netplay-peer={remote_ip}:{remote_port} --netplay-delay={delay}";
-    bsnes.join_args = "\"{rom}\" --netplay-join={local_port} --netplay-peer={remote_ip}:{remote_port} --netplay-delay={delay}";
+    bsnes.offline_args = "\"{rom}\" --fullscreen";
+    bsnes.host_args = "\"{rom}\" --netplay-host={local_port} --netplay-peer={remote_ip}:{remote_port} --netplay-delay={delay} --fullscreen";
+    bsnes.join_args = "\"{rom}\" --netplay-join={local_port} --netplay-peer={remote_ip}:{remote_port} --netplay-delay={delay} --fullscreen";
     bsnes.is_builtin = true;
     m_emulators.push_back(std::move(bsnes));
 }
@@ -351,14 +363,18 @@ bool EmulatorRegistry::launch_offline(
     const EmulatorConfig& cfg,
     const std::string& rom_path,
     std::string& out_error,
-    void** out_process_handle
+    void** out_process_handle,
+    const std::string& extra_args
 ) const {
     if (rom_path.empty()) {
-        return spawn_process(cfg.executable_path, "", out_error, out_process_handle);
+        return spawn_process(cfg.executable_path, extra_args, out_error, out_process_handle);
     }
     NetplayLaunchParams params;
     params.rom_path = rom_path;
-    const std::string args = expand_args(cfg.offline_args, params);
+    std::string args = expand_args(cfg.offline_args, params);
+    if (!extra_args.empty()) {
+        args += " " + extra_args;
+    }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }
 
@@ -368,26 +384,37 @@ bool EmulatorRegistry::launch_netplay(
     std::string& out_error,
     void** out_process_handle
 ) const {
+    auto sanitize_arg = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s) {
+            if (c != '"' && c != '\r' && c != '\n') out.push_back(c);
+        }
+        return out;
+    };
     std::string args;
     if (params.spectate_mode) {
-        args = "\"" + params.rom_path + "\" --netplay-spectate";
-        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + params.p1_name + "\"";
-        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
-        if (!params.server_host.empty()) args += " --netplay-server=" + params.server_host;
-        if (!params.viewer_name.empty()) args += " --netplay-viewer=\"" + params.viewer_name + "\"";
+        args = "\"" + sanitize_arg(params.rom_path) + "\" --netplay-spectate";
+        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + sanitize_arg(params.p1_name) + "\"";
+        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + sanitize_arg(params.p2_name) + "\"";
+        if (!params.server_host.empty()) args += " --netplay-server=" + sanitize_arg(params.server_host);
+        if (!params.viewer_name.empty()) args += " --netplay-viewer=\"" + sanitize_arg(params.viewer_name) + "\"";
         return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
     }
     const std::string& tmpl = params.is_host ? cfg.host_args : cfg.join_args;
     args = expand_args(tmpl, params);
     if (cfg.id == "bsnes") {
-        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + params.p1_name + "\"";
-        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + params.p2_name + "\"";
+        if (!params.p1_name.empty()) args += " --netplay-p1=\"" + sanitize_arg(params.p1_name) + "\"";
+        if (!params.p2_name.empty()) args += " --netplay-p2=\"" + sanitize_arg(params.p2_name) + "\"";
         if (params.format > 0) args += " --netplay-format=" + std::to_string(params.format);
-        if (!params.mode.empty()) args += " --netplay-mode=" + params.mode;
-        if (!params.server_host.empty()) args += " --netplay-server=" + params.server_host;
+        if (!params.mode.empty()) args += " --netplay-mode=" + sanitize_arg(params.mode);
+        if (!params.server_host.empty()) args += " --netplay-server=" + sanitize_arg(params.server_host);
         if (params.runahead_frames >= 0) {
             const int max_ra = std::clamp(params.delay_frames, 0, 3);
             args += " --netplay-runahead=" + std::to_string(std::clamp(params.runahead_frames, 0, max_ra));
+        }
+        if (!params.replay_out_path.empty()) {
+            args += " --replay-out=\"" + sanitize_arg(params.replay_out_path) + "\"";
         }
     }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
@@ -623,18 +650,23 @@ bool EmulatorRegistry::spawn_process(
         cmd += " " + args;
     }
 
-    STARTUPINFOA si{};
+    STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
 
-    const fs::path work_dir = fs::path(exe_path).parent_path();
-    const std::string work_dir_str = work_dir.string();
-    const char* cwd = work_dir_str.empty() ? nullptr : work_dir_str.c_str();
+    const fs::path work_dir = fs::path(utf8_to_wide_emu(exe_path)).parent_path();
+    const std::wstring wwork_dir = work_dir.wstring();
+    const wchar_t* cwd = wwork_dir.empty() ? nullptr : wwork_dir.c_str();
 
-    std::vector<char> cmd_buf(cmd.begin(), cmd.end());
-    cmd_buf.push_back('\0');
+    std::wstring wcmd = utf8_to_wide_emu(cmd);
+    if (wcmd.empty()) {
+        // Fallback if path came from ANSI/ACP instead of UTF-8
+        wcmd.assign(cmd.begin(), cmd.end());
+    }
+    std::vector<wchar_t> cmd_buf(wcmd.begin(), wcmd.end());
+    cmd_buf.push_back(L'\0');
 
-    if (!CreateProcessA(
+    if (!CreateProcessW(
             nullptr,
             cmd_buf.data(),
             nullptr,
@@ -645,7 +677,7 @@ bool EmulatorRegistry::spawn_process(
             cwd,
             &si,
             &pi)) {
-        out_error = "CreateProcessA failed (error " + std::to_string(GetLastError()) + ")";
+        out_error = "CreateProcessW failed (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
 

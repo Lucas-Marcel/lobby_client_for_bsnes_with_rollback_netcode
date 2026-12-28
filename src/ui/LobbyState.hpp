@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace client::ui {
@@ -43,6 +44,7 @@ struct PlayerInfo {
     bool is_self = false;
     std::string emulator = "MAME";
     std::string game = "umk3";
+    std::string channel;
 };
 
 struct ChatMessage {
@@ -75,6 +77,7 @@ struct ReplayEntry {
     std::string game;
     std::string format = "FT2";
     uint32_t total_frames = 0;
+    std::string file_path;
 };
 
 struct ChallengeDraft {
@@ -127,6 +130,11 @@ struct UserProfile {
     int default_room_idx = 0;
     int default_delay = 0;
     bool vsync = true;
+    bool voice_ptt_mode = true;
+    int voice_ptt_vk = 'V';
+    float voice_volume = 1.0f;
+    std::string voice_input_device;
+    std::string voice_output_device;
 };
 
 struct HostedRoom {
@@ -156,8 +164,10 @@ struct MatchRoomState {
 
 enum class MainTab {
     Lobby = 0,
+    Channels,
     Speedrun,
-    Koth
+    Koth,
+    Translated
 };
 
 struct KothRoomSummary {
@@ -262,7 +272,7 @@ struct LobbyState {
     bool connected = false;
     std::string current_room = "SNES (bsnes) - Main Lobby";
     std::string status_banner = "Preview Mode";
-    MainTab active_tab = MainTab::Lobby;
+    MainTab active_tab = MainTab::Channels;
 
     UserProfile profile;
     ModalType active_modal = ModalType::None;
@@ -323,12 +333,49 @@ struct LobbyState {
     std::string speedrun_save_prompt_game;
     uint64_t speedrun_save_prompt_ms = 0;
 
+    // Launch Mode prompt (Offline vs Speedrun) when opening a ROM from the Lobby
+    bool launch_mode_prompt_open = false;
+    std::string launch_mode_rom_path;
+    std::string launch_mode_game_name;
+
+    // In-room / in-match / spectator UDP voice chat state
+    struct VoiceChatState {
+        bool active = false;
+        bool mic_muted = false;
+        bool deafened = false;
+        bool ptt_mode = true; // Push-to-talk (V) by default
+        bool transmitting = false;
+        float volume = 1.0f;
+        float mic_level = 0.0f;
+        std::string room_label;
+        int peer_count = 0;
+        std::vector<std::string> speakers;
+    };
+    VoiceChatState voice;
+
     // King of the Hill (KOTH) Online Arcade state
     std::vector<KothRoomSummary> koth_rooms;
     KothRoomState koth_room;
     int koth_create_delay = 0;
     int koth_create_mode_idx = 0; // 0: P2P, 1: RELAY
     int koth_create_max_players = 16;
+
+    // Fightcade 2-inspired Game Channels browser state
+    struct JoinedChannel {
+        std::string game;
+        std::string rom_path;
+        std::string stem;
+        int unread_count = 0;
+    };
+    char channel_search[128] = {};
+    int channel_filter_mode = 0; // 0: All, 1: Active now, 2: Ranked Speedrun
+    bool channel_lobby_open = false;
+    std::string channel_lobby_game;
+    std::string channel_lobby_rom_path;
+    std::vector<JoinedChannel> joined_channels;
+    std::unordered_map<std::string, std::vector<ChatMessage>> channel_chats;
+    char channel_chat_input[512] = {};
+    bool scroll_channel_chat = false;
 
     static LobbyState create_preview_state() {
         LobbyState s;

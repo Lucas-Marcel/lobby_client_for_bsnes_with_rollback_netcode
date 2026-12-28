@@ -271,8 +271,9 @@ void render_koth_view(
         ImDrawList* dl = ImGui::GetWindowDrawList();
 
         // P1 vs P2 banner card
+        const float k_line_h = ImGui::GetTextLineHeight();
         const ImVec2 a0 = ImGui::GetCursorScreenPos();
-        const float ah = std::round(88.0f * ui_scale);
+        const float ah = std::max(std::round(88.0f * ui_scale), std::round(k_line_h * 3.0f + 28.0f));
         dl->AddRectFilled(a0, ImVec2(a0.x + iw, a0.y + ah), to_imu32(theme.card_bg), 8.0f);
         dl->AddRect(a0, ImVec2(a0.x + iw, a0.y + ah), kr.in_match ? to_imu32(theme.green) : to_imu32(theme.accent), 8.0f, 0, 1.8f);
 
@@ -283,25 +284,30 @@ void render_koth_view(
         const char* chal_lbl = tr(lang, "CHALLENGER (P2)", "DESAFIANTE (P2)", "RETADOR (P2)");
         const ImVec2 vs_ts = ImGui::CalcTextSize("VS");
         const float mid_x = a0.x + iw * 0.5f;
+        const float half_clip_pad = vs_ts.x * 0.5f + 8.0f;
 
+        dl->PushClipRect(ImVec2(a0.x + 8.0f, a0.y + 4.0f), ImVec2(std::max(a0.x + 20.0f, mid_x - half_clip_pad), a0.y + ah - 4.0f), true);
         dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 8.0f), IM_COL32(250, 204, 21, 255), king_lbl);
-        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 28.0f), to_imu32(theme.text), p1_name.c_str());
+        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 12.0f + k_line_h), to_imu32(theme.text), p1_name.c_str());
         char streak_buf[48];
         std::snprintf(streak_buf, sizeof(streak_buf), "%s: %d", tr(lang, "Streak", "Sequência", "Racha"), kr.win_streak);
-        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 52.0f), to_imu32(theme.green), streak_buf);
+        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 16.0f + k_line_h * 2.0f), to_imu32(theme.green), streak_buf);
+        dl->PopClipRect();
 
         dl->AddText(ImVec2(mid_x - vs_ts.x * 0.5f, a0.y + (ah - vs_ts.y) * 0.5f), to_imu32(theme.muted), "VS");
 
+        dl->PushClipRect(ImVec2(mid_x + half_clip_pad, a0.y + 4.0f), ImVec2(a0.x + iw - 8.0f, a0.y + ah - 4.0f), true);
         const ImVec2 cl_ts = ImGui::CalcTextSize(chal_lbl);
         const ImVec2 p2_ts = ImGui::CalcTextSize(p2_name.c_str());
         dl->AddText(ImVec2(a0.x + iw - cl_ts.x - 12.0f, a0.y + 8.0f), to_imu32(theme.accent), chal_lbl);
-        dl->AddText(ImVec2(a0.x + iw - p2_ts.x - 12.0f, a0.y + 28.0f),
+        dl->AddText(ImVec2(a0.x + iw - p2_ts.x - 12.0f, a0.y + 12.0f + k_line_h),
             (kr.members.size() >= 2) ? to_imu32(theme.text) : to_imu32(theme.muted), p2_name.c_str());
         if (kr.in_match) {
             const char* live = tr(lang, "PLAYING LIVE", "JOGANDO AO VIVO", "JUGANDO EN VIVO");
             const ImVec2 lts = ImGui::CalcTextSize(live);
-            dl->AddText(ImVec2(a0.x + iw - lts.x - 12.0f, a0.y + 52.0f), to_imu32(theme.green), live);
+            dl->AddText(ImVec2(a0.x + iw - lts.x - 12.0f, a0.y + 16.0f + k_line_h * 2.0f), to_imu32(theme.green), live);
         }
+        dl->PopClipRect();
         ImGui::Dummy(ImVec2(iw, ah));
 
         ImGui::Spacing();
@@ -441,7 +447,10 @@ void render_koth_view(
                 ? tr(lang, "KING", "REI", "REY")
                 : (i == 1 ? tr(lang, "NEXT", "DESAFIANTE", "RETADOR") : "");
             const ImVec2 rts = ImGui::CalcTextSize(role_tag);
+            const float name_max_x = (role_tag[0] != '\0') ? (p0.x + rw - rts.x - 16.0f) : (p0.x + rw - 10.0f);
+            dl->PushClipRect(ImVec2(p0.x + 56.0f, p0.y + 2.0f), ImVec2(std::max(p0.x + 68.0f, name_max_x), p0.y + rh - 2.0f), true);
             dl->AddText(ImVec2(p0.x + 58.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f), to_imu32(theme.text), m.name.c_str());
+            dl->PopClipRect();
             if (role_tag[0] != '\0') {
                 dl->AddText(ImVec2(p0.x + rw - rts.x - 10.0f, p0.y + (rh - rts.y) * 0.5f),
                     i == 0 ? IM_COL32(250, 204, 21, 255) : to_imu32(theme.accent), role_tag);

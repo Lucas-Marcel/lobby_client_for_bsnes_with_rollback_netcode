@@ -38,6 +38,8 @@ public:
     SDL_Texture* icon_spectators = nullptr;
     SDL_Texture* icon_arrow_left = nullptr;
     SDL_Texture* icon_arrow_right = nullptr;
+    SDL_Texture* snes_banner = nullptr;
+    SDL_Texture* brand_wordmark = nullptr;
 
     SDL_Texture* status_available = nullptr;
     SDL_Texture* status_unavailable = nullptr;

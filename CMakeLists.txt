@@ -39,10 +39,13 @@ add_executable(rollback_client WIN32
     src/netcode/LobbyClient.cpp
     src/netcode/RollbackSession.cpp
     src/netcode/RomPackSync.cpp
+    src/netcode/UpnpMapper.cpp
+    src/netcode/VoiceChat.cpp
     src/ui/Theme.cpp
     src/ui/TextureAtlas.cpp
     src/ui/FileDialogs.cpp
     src/ui/LobbyView.cpp
+    src/ui/ChannelsView.cpp
     src/ui/Modals.cpp
     src/ui/SpeedrunView.cpp
     src/ui/KothView.cpp

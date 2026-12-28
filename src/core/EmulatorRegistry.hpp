@@ -37,6 +37,7 @@ struct NetplayLaunchParams {
     std::string p2_name;
     bool spectate_mode = false;
     std::string viewer_name;
+    std::string replay_out_path;
 };
 
 /// Manages registered emulators (bsnes, MAME, custom), persists them to JSON,
@@ -67,7 +68,8 @@ public:
         const EmulatorConfig& cfg,
         const std::string& rom_path,
         std::string& out_error,
-        void** out_process_handle = nullptr
+        void** out_process_handle = nullptr,
+        const std::string& extra_args = ""
     ) const;
 
     /// Launches an emulator process in netplay host/join mode.

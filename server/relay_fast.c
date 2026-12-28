@@ -21,6 +21,7 @@ typedef struct {
     char cid[64];
     char ip[32];
     int port;
+    int lan_port;
 } stun_event_t;
 
 typedef struct {
@@ -100,7 +101,10 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
         cid[clen] = '\0';
 
         const char *ts_part = NULL;
+        int lan_port = 0;
         if (c1) {
+            lan_port = atoi(c1 + 1);
+            if (lan_port < 0 || lan_port > 65535) lan_port = 0;
             const char *c2 = strchr(c1 + 1, ':');
             if (c2 && c2[1] != '\0') {
                 ts_part = c2 + 1;
@@ -122,6 +126,7 @@ static void handle_packet(const uint8_t *buf, ssize_t len, const struct sockaddr
             snprintf(g_stun_q[g_stun_tail].cid, sizeof(g_stun_q[g_stun_tail].cid), "%s", cid);
             inet_ntop(AF_INET, &src->sin_addr, g_stun_q[g_stun_tail].ip, sizeof(g_stun_q[g_stun_tail].ip));
             g_stun_q[g_stun_tail].port = ntohs(src->sin_port);
+            g_stun_q[g_stun_tail].lan_port = lan_port;
             g_stun_tail = next_tail;
         }
         pthread_mutex_unlock(&g_lock);
@@ -341,7 +346,7 @@ int relay_is_idle(uint32_t match_id, uint32_t max_idle_ms) {
     return idle;
 }
 
-int relay_pop_stun_event(char *out_cid, int cid_len, char *out_ip, int ip_len, int *out_port) {
+int relay_pop_stun_event_ex(char *out_cid, int cid_len, char *out_ip, int ip_len, int *out_port, int *out_lan_port) {
     pthread_mutex_lock(&g_lock);
     if (g_stun_head == g_stun_tail) {
         pthread_mutex_unlock(&g_lock);
@@ -354,5 +359,10 @@ int relay_pop_stun_event(char *out_cid, int cid_len, char *out_ip, int ip_len, i
     snprintf(out_cid, (size_t)cid_len, "%s", ev.cid);
     snprintf(out_ip, (size_t)ip_len, "%s", ev.ip);
     if (out_port) *out_port = ev.port;
+    if (out_lan_port) *out_lan_port = ev.lan_port;
     return 1;
+}
+
+int relay_pop_stun_event(char *out_cid, int cid_len, char *out_ip, int ip_len, int *out_port) {
+    return relay_pop_stun_event_ex(out_cid, cid_len, out_ip, ip_len, out_port, NULL);
 }

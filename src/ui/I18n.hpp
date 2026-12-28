@@ -32,8 +32,20 @@ inline std::string translate_rom_reason(int lang, const std::string& reason) {
     if (reason == "ROM file is empty or unreadable.") {
         return tr(lang, "ROM file is empty or unreadable.", "Arquivo da ROM vazio ou ilegível.", "Archivo de ROM vacío o ilegible.");
     }
-    if (reason == "Cannot read ROM file.") {
-        return tr(lang, "Cannot read ROM file.", "Não foi possível ler o arquivo da ROM.", "No se puede leer el archivo de ROM.");
+    if (reason == "Cannot open ROM file." || reason == "Cannot read ROM file.") {
+        return tr(lang, "Cannot open ROM file.", "Não foi possível abrir o arquivo da ROM.", "No se puede abrir el archivo de ROM.");
+    }
+    if (reason == "Incompatible or corrupt ZIP archive.") {
+        return tr(lang, "Incompatible or corrupt ZIP archive.", "Arquivo ZIP incompatível ou corrompido.", "Archivo ZIP incompatible o corrupto.");
+    }
+    if (reason == "Incompatible or corrupt 7z archive.") {
+        return tr(lang, "Incompatible or corrupt 7z archive.", "Arquivo 7z incompatível ou corrompido.", "Archivo 7z incompatible o corrupto.");
+    }
+    if (reason == "Incompatible SNES ROM size (corrupt or truncated).") {
+        return tr(lang,
+            "Incompatible SNES ROM size (corrupt or truncated).",
+            "Tamanho de ROM SNES incompatível (corrompida ou truncada).",
+            "Tamaño de ROM SNES incompatible (corrupta o truncada).");
     }
     if (reason == "Incompatible ROM (different checksum/version).") {
         return tr(lang,

@@ -112,15 +112,17 @@ bool https_get_string(const std::wstring& host, const std::wstring& path, std::s
             WINHTTP_NO_HEADER_INDEX
         );
         if (status == 200) {
+            bool read_ok = true;
             DWORD avail = 0;
             while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
                 std::string chunk(avail, '\0');
                 DWORD read = 0;
-                if (!WinHttpReadData(hRequest, chunk.data(), avail, &read) || read == 0) break;
+                if (!WinHttpReadData(hRequest, chunk.data(), avail, &read)) { read_ok = false; break; }
+                if (read == 0) break;
                 chunk.resize(read);
                 out_body += chunk;
             }
-            ok = !out_body.empty();
+            ok = read_ok && !out_body.empty();
         }
     }
 
@@ -277,7 +279,7 @@ std::string normalize_google_drive_url(const std::string& url, bool& out_is_gdri
     return url;
 }
 
-bool run_hidden_command(const std::string& cmd_line) {
+bool run_hidden_command(const std::string& cmd_line, const std::atomic<bool>* abort_flag = nullptr) {
     STARTUPINFOA si{};
     PROCESS_INFORMATION pi{};
     si.cb = sizeof(si);
@@ -297,12 +299,26 @@ bool run_hidden_command(const std::string& cmd_line) {
             &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 300000);
+    DWORD elapsed = 0;
+    bool aborted = false;
+    while (elapsed < 300000) {
+        if (abort_flag && abort_flag->load()) {
+            TerminateProcess(pi.hProcess, 1);
+            aborted = true;
+            break;
+        }
+        const DWORD wait_rc = WaitForSingleObject(pi.hProcess, 250);
+        if (wait_rc == WAIT_OBJECT_0) break;
+        elapsed += 250;
+    }
+    if (elapsed >= 300000 && !aborted) {
+        TerminateProcess(pi.hProcess, 1);
+    }
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return exit_code == 0;
+    return !aborted && exit_code == 0;
 }
 #endif
 
@@ -315,7 +331,12 @@ RomPackSync::~RomPackSync() {
     }
 }
 
-std::vector<std::string> RomPackSync::load_configured_sources() {
+void RomPackSync::configure_files(const std::string& config_filename, const std::string& state_filename) {
+    if (!config_filename.empty()) m_config_filename = config_filename;
+    if (!state_filename.empty()) m_state_filename = state_filename;
+}
+
+std::vector<std::string> RomPackSync::load_configured_sources() const {
     auto read_lines = [](const fs::path& p) -> std::vector<std::string> {
         std::vector<std::string> out;
         std::ifstream ifs(p);
@@ -329,25 +350,25 @@ std::vector<std::string> RomPackSync::load_configured_sources() {
         }
         return out;
     };
-    auto vals = read_lines("rompack_url.txt");
+    auto vals = read_lines(m_config_filename);
     if (!vals.empty()) return vals;
 #ifdef _WIN32
     char exe_buf[MAX_PATH] = {};
     if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
-        vals = read_lines(fs::path(exe_buf).parent_path() / "rompack_url.txt");
+        vals = read_lines(fs::path(exe_buf).parent_path() / m_config_filename);
     }
 #endif
     return vals;
 }
 
-std::string RomPackSync::state_file_path() {
+std::string RomPackSync::state_file_path() const {
 #ifdef _WIN32
     char exe_buf[MAX_PATH] = {};
     if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
-        return (fs::path(exe_buf).parent_path() / "rompack_state.txt").string();
+        return (fs::path(exe_buf).parent_path() / m_state_filename).string();
     }
 #endif
-    return "rompack_state.txt";
+    return m_state_filename;
 }
 
 std::string RomPackSync::extract_archive_org_id(const std::string& url_or_id) {
@@ -528,12 +549,18 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
                     if (download_file_winhttp(e.url, dst.string(), &m_abort)) {
                         ++installed_roms;
                         m_downloaded_count.store(installed_roms);
+                    } else {
+                        last_err = "Failed to download " + e.name + ".";
+                        source_failed = true;
+                        break;
                     }
                     continue;
                 }
 
-                const fs::path tmp_zip = tmp_root / ("bbattle_rompack_" + std::to_string(i) + ".zip");
-                const fs::path tmp_ext = tmp_root / ("bbattle_rompack_ext_" + std::to_string(i));
+                const DWORD pid = GetCurrentProcessId();
+                const std::string tag = fs::path(m_state_filename).stem().string();
+                const fs::path tmp_zip = tmp_root / ("bbattle_" + tag + "_" + std::to_string(pid) + "_" + std::to_string(i) + ".zip");
+                const fs::path tmp_ext = tmp_root / ("bbattle_" + tag + "_ext_" + std::to_string(pid) + "_" + std::to_string(i));
                 fs::remove(tmp_zip, ec);
                 fs::remove_all(tmp_ext, ec);
 
@@ -551,12 +578,20 @@ void RomPackSync::start_sync(const std::string& roms_dir, bool force) {
                 }
                 fs::create_directories(tmp_ext, ec);
                 const std::string tar_cmd = "tar.exe -xf \"" + tmp_zip.string() + "\" -C \"" + tmp_ext.string() + "\"";
-                bool extracted = run_hidden_command(tar_cmd);
-                if (!extracted) {
+                bool extracted = run_hidden_command(tar_cmd, &m_abort);
+                if (!extracted && !m_abort.load()) {
+                    auto escape_ps_sq = [](std::string s) {
+                        size_t pos = 0;
+                        while ((pos = s.find('\'', pos)) != std::string::npos) {
+                            s.replace(pos, 1, "''");
+                            pos += 2;
+                        }
+                        return s;
+                    };
                     const std::string ps_cmd =
                         "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" +
-                        tmp_zip.string() + "' -DestinationPath '" + tmp_ext.string() + "' -Force\"";
-                    extracted = run_hidden_command(ps_cmd);
+                        escape_ps_sq(tmp_zip.string()) + "' -DestinationPath '" + escape_ps_sq(tmp_ext.string()) + "' -Force\"";
+                    extracted = run_hidden_command(ps_cmd, &m_abort);
                 }
                 if (!extracted) {
                     fs::remove(tmp_zip, ec);

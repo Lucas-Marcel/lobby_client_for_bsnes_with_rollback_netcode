@@ -25,6 +25,7 @@ struct MatchStartInfo {
     int format = 2;
     std::string emulator = "mame";
     std::string game;
+    std::string rom_hash;
 };
 
 struct LobbyClientCallbacks {
@@ -53,6 +54,8 @@ public:
     void disconnect(ui::LobbyState& state);
 
     void send_chat(const std::string& text);
+    void send_channel_chat(const std::string& channel, const std::string& text);
+    void send_channel_join(const std::string& channel);
     void send_challenge(const ui::ChallengeDraft& draft);
     void send_challenge_response(const ui::IncomingChallenge& inc, bool accept, const std::string& reason = "");
     void send_host_open(const std::string& game, int delay, const std::string& mode = "P2P", const std::string& rom_hash = "");
@@ -66,7 +69,9 @@ public:
     void send_status(bool available);
     void send_avatar(int avatar_idx);
     void send_profile_update(const ui::LobbyState& state);
-    void send_match_chat(const std::string& text);
+    void send_match_chat(const std::string& text, const std::string& target_p1 = "");
+    void send_spectate_join(const std::string& p1_name);
+    void send_spectate_leave();
     void send_match_finish();
     void send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash = "");
     void send_koth_join(const std::string& room_id);
@@ -94,7 +99,7 @@ public:
 
     void set_in_match(bool in_match);
     bool is_connected() const { return m_connected; }
-    bool is_stun_confirmed() const { return m_stun_confirmed; }
+    bool is_stun_confirmed() const { return m_stun_confirmed.load(); }
 
 private:
     void try_connect(ui::LobbyState& state);
@@ -123,7 +128,7 @@ private:
     bool m_wsa_init = false;
     bool m_connected = false;
     bool m_connecting = false;
-    bool m_stun_confirmed = false;
+    std::atomic<bool> m_stun_confirmed{false};
     bool m_in_match = false;
     int m_self_server_ping_ms = 0;
     int m_last_reported_ping_ms = 0;

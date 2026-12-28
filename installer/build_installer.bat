@@ -20,11 +20,12 @@ powershell -NoProfile -Command ^
   "$exe = '%~dp0..\build\Super Bbattle.exe'; if (-not (Test-Path $exe)) { $exe = '%~dp0..\build\rollback_client.exe' };" ^
   "$setup = '%~dp0output\Bbattle.exe'; if (-not (Test-Path $setup)) { $setup = '%~dp0output\RollbackClientSetup-v%APP_VER%.exe' };" ^
   "$sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower();" ^
+  "$inst_sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower();" ^
   "$sz = (Get-Item $setup).Length;" ^
   "Set-Content -Path '%~dp0output\exe_sha256.txt' -Value $sha -Encoding ASCII;" ^
   "Set-Content -Path '%~dp0output\url.txt' -Value '/api/update/download' -Encoding ASCII;" ^
-  "$json = [ordered]@{ version='%APP_VER%'; exe_sha256=$sha; size=$sz; package_type='installer'; url='/api/update/download' } | ConvertTo-Json;" ^
-  "Set-Content -Path '%~dp0output\update_manifest.json' -Value $json -Encoding UTF8"
+  "$json = [ordered]@{ version='%APP_VER%'; exe_sha256=$sha; installer_sha256=$inst_sha; size=$sz; package_type='installer'; url='/api/update/download' } | ConvertTo-Json;" ^
+  "[System.IO.File]::WriteAllText('%~dp0output\update_manifest.json', $json, (New-Object System.Text.UTF8Encoding $false))"
 
 echo.
 echo [OK] Installer ready in %~dp0output\ (v%APP_VER%)

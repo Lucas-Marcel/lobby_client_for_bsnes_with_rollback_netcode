@@ -12,7 +12,8 @@ namespace client::ui {
 
 struct LobbyCallbacks {
     std::function<void()> on_play_offline;
-    std::function<void(const std::string& rom_path, const std::string& game_name)> on_launch_rom_offline;
+    std::function<void()> on_open_input_settings;
+    std::function<void(const std::string& rom_path, const std::string& game_name, bool speedrun_mode)> on_launch_rom_offline;
     std::function<void(const std::string& game_name)> on_host_match;
     std::function<void()> on_cancel_host;
     std::function<void(const HostedRoom&)> on_join_host;
@@ -24,6 +25,8 @@ struct LobbyCallbacks {
     std::function<void()> on_trigger_incoming_challenge;
     std::function<void(const LiveMatch&)> on_watch_match;
     std::function<void(const std::string&)> on_send_chat;
+    std::function<void(const std::string& channel, const std::string&)> on_send_channel_chat;
+    std::function<void(const std::string& channel)> on_channel_changed;
     std::function<void(int)> on_language_changed;
     std::function<void(bool)> on_status_changed;
     std::function<void()> on_sync_rompack;
@@ -37,6 +40,12 @@ struct LobbyCallbacks {
     std::function<void()> on_koth_start;
     std::function<void(const std::string& winner, bool host_override)> on_koth_report;
     std::function<void(const std::string& text)> on_koth_chat;
+    std::function<void(bool muted)> on_voice_toggle_mic;
+    std::function<void(bool deafened)> on_voice_toggle_deafen;
+    std::function<void(bool ptt)> on_voice_toggle_ptt;
+    std::function<void(float volume)> on_voice_volume_changed;
+    std::function<void()> on_voice_leave;
+    std::function<void()> on_voice_join_toggle;
 };
 
 /// Draws a clean player initials badge at `pos` with `size`.

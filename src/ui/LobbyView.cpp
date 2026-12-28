@@ -1,4 +1,5 @@
 #include "ui/LobbyView.hpp"
+#include "ui/ChannelsView.hpp"
 #include "ui/I18n.hpp"
 #include "ui/KothView.hpp"
 #include "ui/SpeedrunView.hpp"
@@ -237,6 +238,10 @@ void draw_player_row(
                 state.challenge_draft.target_player_id = player.id;
                 state.challenge_draft.target_player_name = player.name;
                 state.challenge_draft.mode_idx = 0;
+                if (state.channel_lobby_open && !state.channel_lobby_game.empty()) {
+                    state.challenge_draft.game_name = state.channel_lobby_game;
+                    state.challenge_draft.rom_path = state.channel_lobby_rom_path;
+                }
                 state.active_modal = ModalType::ChallengePlayer;
             }
             if (ImGui::BeginPopupContextItem("player_ctx")) {
@@ -244,6 +249,10 @@ void draw_player_row(
                     state.challenge_draft.target_player_id = player.id;
                     state.challenge_draft.target_player_name = player.name;
                     state.challenge_draft.mode_idx = 0;
+                    if (state.channel_lobby_open && !state.channel_lobby_game.empty()) {
+                        state.challenge_draft.game_name = state.channel_lobby_game;
+                        state.challenge_draft.rom_path = state.channel_lobby_rom_path;
+                    }
                     state.active_modal = ModalType::ChallengePlayer;
                 }
                 ImGui::EndPopup();
@@ -381,7 +390,7 @@ void render_lobby_dashboard(
     // Precompute roulette 4:3 card dimensions (6 cards on widescreen, 3-4 on narrow 4:3)
     const int kTargetCards = (total_w >= 1200.0f) ? 6 : (total_w >= 920.0f ? 4 : 3);
     const float icon_btn_w = std::round(84.0f * ui_scale);
-    const float icon_btn_gap = std::round(8.0f * ui_scale);
+    const float icon_btn_gap = std::round(14.0f * ui_scale);
     const float icons_row_w = 4.0f * icon_btn_w + 3.0f * icon_btn_gap;
     const float icons_block_w = icons_row_w + std::round(16.0f * ui_scale);
     const float host_col_w = std::round(156.0f * ui_scale);
@@ -391,7 +400,10 @@ void render_lobby_dashboard(
     const float thumb_w = std::max(40.0f, card_w - 8.0f);
     const float thumb_h = std::floor(thumb_w * 0.75f); // Exact 4:3 SNES aspect ratio
     const float row_h = thumb_h + std::round(56.0f * ui_scale); // Room for 2 lines of ROM title + descenders
-    const float top_bar_h = std::max(std::round(204.0f * ui_scale), row_h + std::round(24.0f * ui_scale));
+    const bool show_top_carousel = (state.active_tab == MainTab::Lobby);
+    const float top_bar_h = show_top_carousel
+        ? std::max(std::round(204.0f * ui_scale), row_h + std::round(24.0f * ui_scale))
+        : std::round(142.0f * ui_scale);
 
     // Scan SNES ROMs for the roulette
     struct RomCardItem {
@@ -465,7 +477,16 @@ void render_lobby_dashboard(
         ImGui::SetCursorPos(ImVec2(std::round(12.0f * ui_scale), std::round(6.0f * ui_scale)));
         ImGui::BeginGroup();
         {
-            if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
+            if (atlas.brand_wordmark) {
+                const float logo_top_y = ImGui::GetCursorPosY();
+                const float wm_h = std::round(48.0f * ui_scale);
+                const float wm_w = std::round(wm_h * (380.0f / 72.0f));
+                ImGui::Image(
+                    reinterpret_cast<ImTextureID>(atlas.brand_wordmark),
+                    ImVec2(wm_w, wm_h)
+                );
+                ImGui::SetCursorPosY(logo_top_y + wm_h + std::round(2.0f * ui_scale));
+            } else if (atlas.logo_bsnes && atlas.logo_bsnes_w > 0 && atlas.logo_bsnes_h > 0) {
                 const float logo_top_y = ImGui::GetCursorPosY();
                 const float bs_w = std::round(static_cast<float>(atlas.logo_bsnes_w) * ui_scale);
                 const float bs_h = std::round(static_cast<float>(atlas.logo_bsnes_h) * ui_scale);
@@ -487,7 +508,11 @@ void render_lobby_dashboard(
                 ImGui::SetCursorPosY(logo_top_y + bs_h + std::round(4.0f * ui_scale));
             }
             if (icon_button("##btn_controller", atlas.icon_controller, tr(lang, "Controls", "Controles", "Controles"), tr(lang, "Controller / Input Config", "Configuração de Controles", "Configuración de Controles"), theme, state.active_modal == ModalType::ControllerConfig, ui_scale)) {
-                state.active_modal = ModalType::ControllerConfig;
+                if (callbacks.on_open_input_settings) {
+                    callbacks.on_open_input_settings();
+                } else {
+                    state.active_modal = ModalType::ControllerConfig;
+                }
             }
             ImGui::SameLine(0.0f, icon_btn_gap);
             if (icon_button("##btn_settings", atlas.icon_settings, tr(lang, "Settings", "Configurações", "Ajustes"), tr(lang, "Settings", "Configurações", "Ajustes"), theme, state.active_modal == ModalType::Settings, ui_scale)) {
@@ -514,8 +539,9 @@ void render_lobby_dashboard(
                 }
             }
 
-            // Search icon + bar directly below the 4 icons
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
+            if (show_top_carousel) {
+                // Search icon + bar directly below the 4 icons
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
             const float fh = ImGui::GetFrameHeight();
             {
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
@@ -603,10 +629,12 @@ void render_lobby_dashboard(
                 : std::filesystem::path(sel_title).stem().string();
             ImGui::PushTextWrapPos(icons_block_w - 8.0f);
             ImGui::TextColored(theme.sub, "%s", sel_stem.c_str());
-            ImGui::PopTextWrapPos();
+                ImGui::PopTextWrapPos();
+            }
         }
         ImGui::EndGroup();
 
+        if (show_top_carousel) {
         const float carousel_y = std::floor((top_bar_h - row_h) * 0.5f);
         ImGui::SetCursorPos(ImVec2(icons_block_w + 14.0f, carousel_y));
         ImGui::BeginGroup();
@@ -624,17 +652,6 @@ void render_lobby_dashboard(
                             "No SNES ROMs found in the configured ROM folder.",
                             "Nenhuma ROM de SNES encontrada na pasta de ROMs.",
                             "No se encontraron ROMs de SNES en la carpeta de ROMs."));
-                        if (state.rompack_configured) {
-                            ImGui::Spacing();
-                            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-                            ImGui::PushStyleColor(ImGuiCol_Button, theme.accent);
-                            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 16, 24, 255));
-                            if (ImGui::Button(tr(lang, "Download ROM Pack##EmptySync", "Baixar Pacote de ROMs##EmptySync", "Descargar Pack de ROMs##EmptySync"), ImVec2(std::round(180.0f * ui_scale), std::round(30.0f * ui_scale)))) {
-                                if (callbacks.on_sync_rompack) callbacks.on_sync_rompack();
-                            }
-                            ImGui::PopStyleColor(2);
-                            ImGui::PopStyleVar();
-                        }
                     }
                 } else {
                     ImGui::TextColored(theme.muted, "No ROMs match '%s'.", state.rom_search);
@@ -679,9 +696,9 @@ void render_lobby_dashboard(
                     const bool hov = ImGui::IsItemHovered();
                     if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                         state.selected_rom_idx = idx;
-                        if (callbacks.on_launch_rom_offline) {
-                            callbacks.on_launch_rom_offline(item.full_path, item.title);
-                        }
+                        state.launch_mode_rom_path = item.full_path;
+                        state.launch_mode_game_name = item.title;
+                        state.launch_mode_prompt_open = true;
                     }
                     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                         state.selected_rom_idx = idx;
@@ -689,7 +706,12 @@ void render_lobby_dashboard(
                     if (ImGui::BeginPopupContextItem("rom_ctx")) {
                         if (ImGui::MenuItem(tr(lang, "Play Offline", "Jogar Offline", "Jugar Offline"))) {
                             if (callbacks.on_launch_rom_offline) {
-                                callbacks.on_launch_rom_offline(item.full_path, item.title);
+                                callbacks.on_launch_rom_offline(item.full_path, item.title, false);
+                            }
+                        }
+                        if (ImGui::MenuItem(tr(lang, "Start Speedrun", "Iniciar Speedrun", "Iniciar Speedrun"))) {
+                            if (callbacks.on_launch_rom_offline) {
+                                callbacks.on_launch_rom_offline(item.full_path, item.title, true);
                             }
                         }
                         if (state.is_hosting && state.hosted_game == item.title) {
@@ -778,9 +800,9 @@ void render_lobby_dashboard(
 
                     if (hov) {
                         ImGui::SetTooltip(tr(lang,
-                            "%s\nDouble-click: Play Offline | Right-click: Options",
-                            "%s\nClique duplo: Jogar Offline | Botão direito: Opções",
-                            "%s\nDoble clic: Jugar Offline | Clic derecho: Opciones"), item.title.c_str());
+                            "%s\nDouble-click: Play / Speedrun | Right-click: Options",
+                            "%s\nClique duplo: Jogar / Speedrun | Botão direito: Opções",
+                            "%s\nDoble clic: Jugar / Speedrun | Clic derecho: Opciones"), item.title.c_str());
                     }
                     ImGui::PopID();
                 }
@@ -793,7 +815,6 @@ void render_lobby_dashboard(
                 // Dedicated Host Match button on the right of the roulette (pixel-centered text)
                 ImGui::SameLine(0.0f, std::round(10.0f * ui_scale));
                 const float host_btn_h = std::round(44.0f * ui_scale);
-                const float host_x = ImGui::GetCursorPosX();
                 const float host_y = std::round(8.0f * ui_scale) + std::max(0.0f, (row_h - host_btn_h) * 0.42f);
                 ImGui::SetCursorPosY(host_y);
                 {
@@ -836,45 +857,7 @@ void render_lobby_dashboard(
                         }
                     }
 
-                    if (state.rompack_configured) {
-                        const float sync_h = std::round(24.0f * ui_scale);
-                        ImGui::SetCursorPos(ImVec2(host_x, host_y + host_btn_h + std::round(6.0f * ui_scale)));
-                        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
-                        if (state.rompack_busy) ImGui::BeginDisabled();
-                        const bool sclick = ImGui::InvisibleButton("##SyncRomBtn", ImVec2(hsz.x, sync_h));
-                        const bool shov = ImGui::IsItemHovered();
-                        if (state.rompack_busy) ImGui::EndDisabled();
-
-                        dl->AddRectFilled(sp0, ImVec2(sp0.x + hsz.x, sp0.y + sync_h),
-                            shov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f);
-                        dl->AddRect(sp0, ImVec2(sp0.x + hsz.x, sp0.y + sync_h),
-                            shov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f);
-                        const char* slabel = state.rompack_busy
-                            ? tr(lang, "Syncing...", "Sincronizando...", "Sincronizando...")
-                            : tr(lang, "Sync ROMs", "Sincronizar ROMs", "Sincronizar ROMs");
-                        const float sfsz = std::max(11.0f, std::round(ImGui::GetFontSize() * 0.88f));
-                        const ImVec2 sts = ImGui::GetFont()->CalcTextSizeA(sfsz, 10000.0f, 0.0f, slabel);
-                        dl->AddText(ImGui::GetFont(), sfsz,
-                            ImVec2(sp0.x + (hsz.x - sts.x) * 0.5f, sp0.y + (sync_h - sts.y) * 0.5f - 0.5f),
-                            state.rompack_busy ? to_imu32(theme.muted) : to_imu32(theme.accent), slabel);
-
-                        const char* cap1 = tr(lang, "Download more ROMs", "Baixar mais ROMs", "Descargar más ROMs");
-                        const char* cap2 = tr(lang, "if available", "se disponível", "si hay disponibles");
-                        const float cfsz = std::max(9.0f, std::round(ImGui::GetFontSize() * 0.72f));
-                        const ImVec2 cts1 = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap1);
-                        const ImVec2 cts2 = ImGui::GetFont()->CalcTextSizeA(cfsz, 10000.0f, 0.0f, cap2);
-                        const float cap_y = sp0.y + sync_h + std::round(2.0f * ui_scale);
-                        dl->AddText(ImGui::GetFont(), cfsz,
-                            ImVec2(sp0.x + (hsz.x - cts1.x) * 0.5f, cap_y),
-                            to_imu32(theme.muted), cap1);
-                        dl->AddText(ImGui::GetFont(), cfsz,
-                            ImVec2(sp0.x + (hsz.x - cts2.x) * 0.5f, cap_y + cts1.y + 1.0f),
-                            to_imu32(theme.muted), cap2);
-
-                        if (sclick && !state.rompack_busy && callbacks.on_sync_rompack) {
-                            callbacks.on_sync_rompack();
-                        }
-                    }
+                    // Manual Sync ROMs button hidden: ROM pack syncs automatically on startup.
                 }
 
                 if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
@@ -889,6 +872,88 @@ void render_lobby_dashboard(
             }
         }
         ImGui::EndGroup();
+        }
+
+        // Sync ROMs button hidden: only show a passive status badge while syncing automatically
+        if (!show_top_carousel && state.rompack_configured && state.rompack_busy) {
+            const float lang_w = std::round(58.0f * ui_scale);
+            const float sync_h = std::round(26.0f * ui_scale);
+            const char* slbl = tr(lang, "Syncing ROMs...", "Sincronizando ROMs...", "Sincronizando ROMs...");
+            const ImVec2 sts = ImGui::CalcTextSize(slbl);
+            const float sync_w = sts.x + std::round(22.0f * ui_scale);
+            ImGui::SetCursorPos(ImVec2(total_w - lang_w - sync_w - std::round(18.0f * ui_scale), std::round(8.0f * ui_scale)));
+            ImDrawList* sdl = ImGui::GetWindowDrawList();
+            const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(sync_w, sync_h));
+            const bool shov = ImGui::IsItemHovered();
+            sdl->AddRectFilled(sp0, ImVec2(sp0.x + sync_w, sp0.y + sync_h),
+                to_imu32(theme.card_bg), 6.0f * ui_scale);
+            sdl->AddRect(sp0, ImVec2(sp0.x + sync_w, sp0.y + sync_h),
+                to_imu32(theme.border), 6.0f * ui_scale);
+            sdl->AddText(
+                ImVec2(sp0.x + (sync_w - sts.x) * 0.5f, sp0.y + (sync_h - sts.y) * 0.5f - 1.0f),
+                to_imu32(theme.accent),
+                slbl
+            );
+            if (shov && !state.rompack_status.empty()) {
+                ImGui::SetTooltip("%s", state.rompack_status.c_str());
+            }
+        }
+
+        // Decorative SNES games banner filling the entire right header area smoothly
+        if (!show_top_carousel && atlas.snes_banner) {
+            const float bx0 = icons_block_w + std::round(6.0f * ui_scale);
+            const float bx1 = total_w - std::round(4.0f * ui_scale);
+            const float bw = bx1 - bx0;
+            if (bw > std::round(120.0f * ui_scale)) {
+                const float bh = top_bar_h - std::round(4.0f * ui_scale);
+                const float by0 = std::round(2.0f * ui_scale);
+                ImDrawList* bdl = ImGui::GetWindowDrawList();
+                const ImVec2 win_p = ImGui::GetWindowPos();
+                const ImVec2 p0(win_p.x + bx0, win_p.y + by0);
+                const ImVec2 p1(win_p.x + bx1, win_p.y + by0 + bh);
+                bdl->AddImageRounded(
+                    reinterpret_cast<ImTextureID>(atlas.snes_banner),
+                    p0, p1, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                    IM_COL32(255, 255, 255, 225), 6.0f * ui_scale
+                );
+                // Smooth left & subtle right edge fade blending into dark header
+                const float fade_w = std::min(bw * 0.22f, std::round(104.0f * ui_scale));
+                const ImU32 bar_col_solid = to_imu32(theme.bar_bg);
+                const ImU32 bar_col_clear = (bar_col_solid & 0x00FFFFFFu);
+                bdl->AddRectFilledMultiColor(p0, ImVec2(p0.x + fade_w, p1.y),
+                    bar_col_solid, bar_col_clear, bar_col_clear, bar_col_solid);
+                const float rf_w = std::round(64.0f * ui_scale);
+                bdl->AddRectFilledMultiColor(ImVec2(p1.x - rf_w, p0.y), p1,
+                    bar_col_clear, IM_COL32(14, 17, 22, 165), IM_COL32(14, 17, 22, 165), bar_col_clear);
+
+                // Crisp brand credit centered in the open dark space between ROMs and the SNES controller
+                const float text_x0 = p0.x + std::round(18.0f * ui_scale);
+                const float avail_mid_w = (p1.x - std::round(340.0f * ui_scale)) - text_x0;
+                if (avail_mid_w > std::round(150.0f * ui_scale)) {
+                    const char* line1 = "ROLLBACK NETCODE";
+                    const char* line2 = "BY LIPEROCK OFICIAL";
+                    const float base_fs = ImGui::GetFontSize();
+                    const float fs1 = std::round(base_fs * 0.96f);
+                    const float fs2 = std::round(base_fs * 1.18f);
+                    ImFont* fnt = ImGui::GetFont();
+                    const ImVec2 ts1 = fnt->CalcTextSizeA(fs1, FLT_MAX, 0.0f, line1);
+                    const ImVec2 ts2 = fnt->CalcTextSizeA(fs2, FLT_MAX, 0.0f, line2);
+                    const float block_h = ts1.y + std::round(6.0f * ui_scale) + ts2.y;
+                    const float mid_x = text_x0 + avail_mid_w * 0.44f;
+                    const float start_y = p0.y + (bh - block_h) * 0.5f;
+                    // Subtle dark shadow for instant readability
+                    bdl->AddText(fnt, fs1, ImVec2(mid_x - ts1.x * 0.5f + 1.0f, start_y + 1.0f),
+                        IM_COL32(0, 0, 0, 190), line1);
+                    bdl->AddText(fnt, fs1, ImVec2(mid_x - ts1.x * 0.5f, start_y),
+                        to_imu32(theme.accent), line1);
+                    bdl->AddText(fnt, fs2, ImVec2(mid_x - ts2.x * 0.5f + 1.0f, start_y + ts1.y + std::round(6.0f * ui_scale) + 1.0f),
+                        IM_COL32(0, 0, 0, 210), line2);
+                    bdl->AddText(fnt, fs2, ImVec2(mid_x - ts2.x * 0.5f, start_y + ts1.y + std::round(6.0f * ui_scale)),
+                        IM_COL32(238, 244, 255, 245), line2);
+                }
+            }
+        }
 
         // Top-right translation / language icon button (EN / PT / ES)
         {
@@ -902,7 +967,7 @@ void render_lobby_dashboard(
             }
             const bool lhov = ImGui::IsItemHovered();
             ldl->AddRectFilled(lp0, ImVec2(lp0.x + lang_w, lp0.y + lang_h),
-                lhov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f * ui_scale);
+                lhov ? to_imu32(theme.hover_bg) : IM_COL32(16, 20, 27, 232), 6.0f * ui_scale);
             ldl->AddRect(lp0, ImVec2(lp0.x + lang_w, lp0.y + lang_h),
                 lhov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f * ui_scale);
 
@@ -982,7 +1047,10 @@ void render_lobby_dashboard(
             );
         };
 
-        draw_tab_pill("##MainTabLobby", tr(lang, "Lobby", "Lobby", "Lobby"), MainTab::Lobby);
+        if (state.active_tab == MainTab::Lobby) {
+            state.active_tab = MainTab::Channels;
+        }
+        draw_tab_pill("##MainTabChannels", tr(lang, "Games", "Jogos", "Juegos"), MainTab::Channels);
         ImGui::SameLine(0.0f, tab_gap);
         char sr_label[64];
         if (!state.speedruns.empty()) {
@@ -999,61 +1067,716 @@ void render_lobby_dashboard(
             std::snprintf(koth_label, sizeof(koth_label), "KOTH");
         }
         draw_tab_pill("##MainTabKoth", koth_label, MainTab::Koth);
+        ImGui::SameLine(0.0f, tab_gap);
+        auto is_translated_rom_path = [](const std::string& full_path) -> bool {
+            std::string lp = full_path;
+            for (char& c : lp) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            static constexpr const char* kFolderHints[] = {
+                "\\traduzidas\\", "/traduzidas/",
+                "\\translated\\", "/translated/",
+                "\\pt-br\\", "/pt-br/",
+                "\\ptbr\\", "/ptbr/",
+                "\\traducao\\", "/traducao/",
+                "\\tradução\\", "/tradução/"
+            };
+            for (const char* hint : kFolderHints) {
+                if (lp.find(hint) != std::string::npos) return true;
+            }
+            std::string fn = std::filesystem::path(full_path).filename().string();
+            for (char& c : fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            static constexpr const char* kTags[] = {
+                "(pt-br)", "[pt-br]", "(ptbr)", "[ptbr]",
+                "(br)", "[br]", "(pt)", "[pt]",
+                "[t+por", "[t-por", "(traduzido)", "[traduzido]",
+                "(traducao)", "[traducao]", "(tradução)", "[tradução]",
+                "(es)", "[es]", "[t+spa", "[t-spa"
+            };
+            for (const char* tag : kTags) {
+                if (fn.find(tag) != std::string::npos) return true;
+            }
+            return false;
+        };
+        size_t translated_count = 0;
+        for (const auto& r : all_rom_items) {
+            if (is_translated_rom_path(r.full_path)) ++translated_count;
+        }
+        char tr_label[64];
+        if (translated_count > 0) {
+            std::snprintf(tr_label, sizeof(tr_label), "%s (%zu)",
+                tr(lang, "Translated", "Traduzidas", "Traducidas"), translated_count);
+        } else {
+            std::snprintf(tr_label, sizeof(tr_label), "%s",
+                tr(lang, "Translated", "Traduzidas", "Traducidas"));
+        }
+        draw_tab_pill("##MainTabTranslated", tr_label, MainTab::Translated);
 
-        if (state.active_tab == MainTab::Speedrun) {
-            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
-            ImGui::TextColored(theme.muted, "%s", tr(lang,
-                "Local timer & leaderboard (saved to speedruns.json)",
-                "Cronômetro e ranking locais (salvos em speedruns.json)",
-                "Cronómetro y clasificación locales (guardados en speedruns.json)"));
-        } else if (state.active_tab == MainTab::Koth) {
-            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
-            ImGui::TextColored(theme.muted, "%s", tr(lang,
-                "King of the Hill (Winner Stays On queue)",
-                "King of the Hill (Rei da Colina / Quem ganha fica)",
-                "King of the Hill (El ganador se queda)"));
-        } else if (state.speedrun_timer.running) {
-            ImGui::SameLine(0.0f, std::round(12.0f * ui_scale));
+        if (state.speedrun_timer.running) {
+            ImGui::SameLine(0.0f, std::round(10.0f * ui_scale));
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round(4.0f * ui_scale));
             ImGui::TextColored(theme.green, "%s", tr(lang,
-                "Speedrun timer is running...",
-                "Cronômetro de speedrun em andamento...",
-                "El cronómetro de speedrun está corriendo..."));
+                "SR timer...",
+                "SR ativo...",
+                "SR activo..."));
+        }
+        // Global Online Chat + Replays + Voice + Online counter ALWAYS visible right-aligned across ALL tabs
+        {
+            char on_buf[48];
+            std::snprintf(on_buf, sizeof(on_buf), "%s: %zu",
+                tr(lang, "Online", "Online", "En línea"),
+                state.players.size());
+            const char* gchat_lbl = tr(lang, "Global Chat", "Chat Geral", "Chat Global");
+            const char* rep_lbl = tr(lang, "Replays", "Replays", "Replays");
+            const char* voz_lbl = state.voice.active
+                ? tr(lang, "Voice On", "Voz On", "Voz On")
+                : tr(lang, "Voice", "Voz", "Voz");
+            const float oh = ImGui::GetTextLineHeight() + std::round(8.0f * ui_scale);
+            const float ow = ImGui::CalcTextSize(on_buf).x + std::round(24.0f * ui_scale);
+            const float gcw = ImGui::CalcTextSize(gchat_lbl).x + std::round(20.0f * ui_scale);
+            const float repw = ImGui::CalcTextSize(rep_lbl).x + std::round(20.0f * ui_scale);
+            const float vozw = ImGui::CalcTextSize(voz_lbl).x + std::round(20.0f * ui_scale);
+            const float ggap = std::round(6.0f * ui_scale);
+            const float right_x = total_w - ow;
+            const float gc_x = right_x - ggap - gcw;
+            const float rep_x = gc_x - ggap - repw;
+            const float voz_x = rep_x - ggap - vozw;
+            const float cur_end = 0.0f;
+            if (voz_x > cur_end + 12.0f) {
+                ImGui::SameLine(voz_x);
+                const ImVec2 vp0 = ImGui::GetCursorScreenPos();
+                const bool voz_click = ImGui::InvisibleButton("##VoiceToggleBtn", ImVec2(vozw, oh));
+                const bool voz_hov = ImGui::IsItemHovered();
+                ImDrawList* vdl = ImGui::GetWindowDrawList();
+                vdl->AddRectFilled(vp0, ImVec2(vp0.x + vozw, vp0.y + oh),
+                    state.voice.active
+                        ? IM_COL32(28, 72, 46, 255)
+                        : (voz_hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg)),
+                    6.0f * ui_scale);
+                vdl->AddRect(vp0, ImVec2(vp0.x + vozw, vp0.y + oh),
+                    (state.voice.active || voz_hov) ? to_imu32(theme.green) : to_imu32(theme.border),
+                    6.0f * ui_scale);
+                const ImVec2 vts = ImGui::CalcTextSize(voz_lbl);
+                vdl->AddText(ImVec2(vp0.x + (vozw - vts.x) * 0.5f, vp0.y + (oh - vts.y) * 0.5f),
+                    state.voice.active ? to_imu32(theme.green) : (voz_hov ? to_imu32(theme.accent) : to_imu32(theme.text)),
+                    voz_lbl);
+                if (voz_hov) {
+                    ImGui::SetTooltip("%s", tr(lang,
+                        "Join/leave voice chat (global or current room) and test mic",
+                        "Entrar/sair do chat de voz (geral ou sala atual) e testar o microfone",
+                        "Entrar/salir del chat de voz (global o sala actual) y probar el micrófono"));
+                }
+                if (voz_click && callbacks.on_voice_join_toggle) {
+                    callbacks.on_voice_join_toggle();
+                }
+            }
+            if (rep_x > cur_end + 12.0f) {
+                ImGui::SameLine(rep_x);
+                const ImVec2 rp0 = ImGui::GetCursorScreenPos();
+                const bool rep_click = ImGui::InvisibleButton("##ReplaysBtn", ImVec2(repw, oh));
+                const bool rep_hov = ImGui::IsItemHovered();
+                ImDrawList* rdl = ImGui::GetWindowDrawList();
+                rdl->AddRectFilled(rp0, ImVec2(rp0.x + repw, rp0.y + oh),
+                    rep_hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f * ui_scale);
+                rdl->AddRect(rp0, ImVec2(rp0.x + repw, rp0.y + oh),
+                    rep_hov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f * ui_scale);
+                const ImVec2 rts = ImGui::CalcTextSize(rep_lbl);
+                rdl->AddText(ImVec2(rp0.x + (repw - rts.x) * 0.5f, rp0.y + (oh - rts.y) * 0.5f),
+                    rep_hov ? to_imu32(theme.accent) : to_imu32(theme.text), rep_lbl);
+                if (rep_click) {
+                    state.active_modal = ModalType::ReplaysBrowser;
+                }
+            }
+            if (gc_x > cur_end + 12.0f) {
+                ImGui::SameLine(gc_x);
+                const ImVec2 gp0 = ImGui::GetCursorScreenPos();
+                const bool gc_click = ImGui::InvisibleButton("##GlobalChatBtn", ImVec2(gcw, oh));
+                const bool gc_hov = ImGui::IsItemHovered();
+                ImDrawList* gdl = ImGui::GetWindowDrawList();
+                gdl->AddRectFilled(gp0, ImVec2(gp0.x + gcw, gp0.y + oh),
+                    gc_hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f * ui_scale);
+                gdl->AddRect(gp0, ImVec2(gp0.x + gcw, gp0.y + oh),
+                    gc_hov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f * ui_scale);
+                const ImVec2 gts = ImGui::CalcTextSize(gchat_lbl);
+                gdl->AddText(ImVec2(gp0.x + (gcw - gts.x) * 0.5f, gp0.y + (oh - gts.y) * 0.5f),
+                    gc_hov ? to_imu32(theme.accent) : to_imu32(theme.text), gchat_lbl);
+                if (gc_hov) {
+                    ImGui::SetTooltip("%s", tr(lang,
+                        "Open global chat with all online players",
+                        "Abrir chat geral com todos os jogadores online",
+                        "Abrir chat global con todos los jugadores en línea"));
+                }
+                if (gc_click) {
+                    ImGui::OpenPopup("##GlobalChatPopup");
+                }
+            }
+            if (ImGui::BeginPopup("##GlobalChatPopup")) {
+                const float pop_w = std::round(440.0f * ui_scale);
+                const float pop_h = std::round(340.0f * ui_scale);
+                ImGui::TextColored(theme.accent, "%s (%zu)",
+                    tr(lang, "GLOBAL ONLINE CHAT", "CHAT GERAL ONLINE", "CHAT GLOBAL EN LÍNEA"),
+                    state.players.size());
+                ImGui::Separator();
+                ImGui::BeginChild("##GlobalChatLog", ImVec2(pop_w, pop_h - 68.0f), true);
+                for (const auto& msg : state.chat_messages) {
+                    ImGui::TextColored(theme.muted, "[%s]", msg.timestamp.c_str());
+                    ImGui::SameLine();
+                    if (msg.is_system) {
+                        ImGui::TextColored(theme.accent, "%s:", msg.sender.c_str());
+                    } else {
+                        ImGui::TextColored(theme.green, "%s:", msg.sender.c_str());
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextWrapped("%s", msg.text.c_str());
+                }
+                if (state.scroll_chat_to_bottom) {
+                    ImGui::SetScrollHereY(1.0f);
+                    state.scroll_chat_to_bottom = false;
+                }
+                ImGui::EndChild();
+
+                const float send_w = std::round(76.0f * ui_scale);
+                ImGui::SetNextItemWidth(pop_w - send_w - 8.0f);
+                const bool g_enter = ImGui::InputTextWithHint(
+                    "##GlobalChatInput",
+                    tr(lang, "Message everyone online...", "Mensagem para todos online...", "Mensaje para todos en línea..."),
+                    state.chat_input,
+                    sizeof(state.chat_input),
+                    ImGuiInputTextFlags_EnterReturnsTrue
+                );
+                if (g_enter) ImGui::SetKeyboardFocusHere(-1);
+                ImGui::SameLine();
+                const bool g_send = ImGui::Button(tr(lang, "Send##GChatSend", "Enviar##GChatSend", "Enviar##GChatSend"), ImVec2(send_w, 0.0f));
+                if ((g_enter || g_send) && state.chat_input[0] != '\0') {
+                    if (callbacks.on_send_chat) callbacks.on_send_chat(state.chat_input);
+                    state.chat_input[0] = '\0';
+                    state.scroll_chat_to_bottom = true;
+                }
+                ImGui::EndPopup();
+            }
+
+            if (right_x > cur_end + 12.0f) {
+                ImGui::SameLine(right_x);
+                const ImVec2 op0 = ImGui::GetCursorScreenPos();
+                const bool on_click = ImGui::InvisibleButton("##OnlineCountBtn", ImVec2(ow, oh));
+                const bool on_hov = ImGui::IsItemHovered();
+                ImDrawList* odl = ImGui::GetWindowDrawList();
+                odl->AddRectFilled(op0, ImVec2(op0.x + ow, op0.y + oh),
+                    on_hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg), 6.0f * ui_scale);
+                odl->AddRect(op0, ImVec2(op0.x + ow, op0.y + oh),
+                    on_hov ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f * ui_scale);
+                odl->AddCircleFilled(ImVec2(op0.x + 10.0f * ui_scale, op0.y + oh * 0.5f), 3.5f * ui_scale,
+                    state.connected ? to_imu32(theme.green) : to_imu32(theme.muted));
+                odl->AddText(ImVec2(op0.x + 18.0f * ui_scale, op0.y + (oh - ImGui::GetTextLineHeight()) * 0.5f),
+                    state.connected ? to_imu32(theme.green) : to_imu32(theme.muted), on_buf);
+                if (on_hov) {
+                    ImGui::SetTooltip("%s", tr(lang,
+                        "Click to see who is online",
+                        "Clique para ver quem está online",
+                        "Haz clic para ver quién está en línea"));
+                }
+                if (on_click) {
+                    ImGui::OpenPopup("##OnlinePlayersPopup");
+                }
+            }
+            if (ImGui::BeginPopup("##OnlinePlayersPopup")) {
+                ImGui::TextColored(theme.accent, tr(lang,
+                    "ONLINE PLAYERS (%zu)",
+                    "JOGADORES ONLINE (%zu)",
+                    "JUGADORES EN LÍNEA (%zu)"), state.players.size());
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (state.players.empty()) {
+                    ImGui::TextColored(theme.muted, "%s", tr(lang, "No players online.", "Nenhum jogador online.", "No hay jugadores en línea."));
+                } else {
+                    for (const auto& op : state.players) {
+                        ImGui::PushID(op.id.c_str());
+                        const ImVec4 st_col = (op.status == PlayerStatus::Available)
+                            ? theme.green
+                            : ((op.status == PlayerStatus::Playing) ? theme.accent : theme.sub);
+                        const char* st_lbl = (op.status == PlayerStatus::Available)
+                            ? tr(lang, "Available", "Disponível", "Disponible")
+                            : ((op.status == PlayerStatus::Playing)
+                                ? tr(lang, "Playing", "Jogando", "Jugando")
+                                : tr(lang, "Away", "Indisponível", "Ausente"));
+                        const std::string room_lbl = op.channel.empty()
+                            ? std::string(tr(lang, "Browsing games", "Na tela de Jogos", "Explorando juegos"))
+                            : op.channel;
+
+                        std::string row_txt = op.name + (op.is_self ? tr(lang, " (YOU)", " (VOCÊ)", " (TÚ)") : "")
+                            + "  -  " + room_lbl;
+                        if (op.ping_ms > 0 && !op.is_self) {
+                            row_txt += "  (" + std::to_string(op.ping_ms) + " ms)";
+                        }
+                        ImGui::PushStyleColor(ImGuiCol_Text, op.is_self ? theme.accent : theme.text);
+                        const bool row_click = ImGui::Selectable(row_txt.c_str(), false, 0, ImVec2(320.0f * ui_scale, 0.0f));
+                        ImGui::PopStyleColor();
+                        ImGui::SameLine();
+                        ImGui::TextColored(st_col, "[%s]", st_lbl);
+
+                        if (!op.is_self && op.status == PlayerStatus::Available) {
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+                            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
+                            if (ImGui::SmallButton(tr(lang, "Challenge##OnChal", "Desafiar##OnChal", "Desafiar##OnChal"))) {
+                                state.challenge_draft.target_player_id = op.id;
+                                state.challenge_draft.target_player_name = op.name;
+                                state.challenge_draft.mode_idx = 0;
+                                if (!op.channel.empty()) {
+                                    std::string op_lc = op.channel;
+                                    for (char& c : op_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                    for (const auto& r : all_rom_items) {
+                                        std::string rstem = std::filesystem::path(r.title).stem().string();
+                                        std::string r_lc = rstem;
+                                        for (char& c : r_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                        if (r_lc == op_lc) {
+                                            state.challenge_draft.game_name = r.title;
+                                            state.challenge_draft.rom_path = r.full_path;
+                                            break;
+                                        }
+                                    }
+                                }
+                                state.active_modal = ModalType::ChallengePlayer;
+                                ImGui::CloseCurrentPopup();
+                            }
+                            ImGui::PopStyleColor(2);
+                        }
+
+                        if (row_click && !op.channel.empty()) {
+                            std::string op_lc = op.channel;
+                            for (char& c : op_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            for (const auto& r : all_rom_items) {
+                                std::string rstem = std::filesystem::path(r.title).stem().string();
+                                std::string r_lc = rstem;
+                                for (char& c : r_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                if (r_lc == op_lc) {
+                                    bool exists = false;
+                                    for (const auto& jc : state.joined_channels) {
+                                        std::string jlc = jc.stem;
+                                        for (char& c : jlc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                        if (jlc == r_lc) { exists = true; break; }
+                                    }
+                                    if (!exists) {
+                                        state.joined_channels.push_back({r.title, r.full_path, rstem});
+                                    }
+                                    state.active_tab = MainTab::Channels;
+                                    state.channel_lobby_game = r.title;
+                                    state.channel_lobby_rom_path = r.full_path;
+                                    state.channel_lobby_open = true;
+                                    state.scroll_channel_chat = true;
+                                    if (callbacks.on_channel_changed) callbacks.on_channel_changed(rstem);
+                                    break;
+                                }
+                            }
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndPopup();
+            }
         }
     }
 
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
-    if (state.active_tab == MainTab::Speedrun) {
+    // Compact Voice Chat strip (shown while in a match or spectating)
+    if (state.voice.active) {
+        const float bar_h = std::round(38.0f * ui_scale);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
+        ImGui::PushStyleColor(ImGuiCol_Border, state.voice.transmitting ? theme.green : theme.border);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f * ui_scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::round(10.0f * ui_scale), std::round(4.0f * ui_scale)));
+        ImGui::BeginChild("##VoiceStrip", ImVec2(total_w, bar_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        const float inner_h = ImGui::GetContentRegionAvail().y;
+        const float text_y = ImGui::GetCursorPosY() + std::max(0.0f, std::round((inner_h - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::SetCursorPosY(text_y);
+        const ImVec4 dot_col = state.voice.deafened
+            ? theme.red
+            : (state.voice.transmitting ? theme.green : theme.accent);
+        ImGui::TextColored(dot_col, "%s", tr(lang, "VOICE:", "VOZ:", "VOZ:"));
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(text_y);
+        ImGui::TextColored(theme.text, "%s", state.voice.room_label.c_str());
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(text_y);
+        ImGui::TextColored(theme.muted, "(%d)", state.voice.peer_count + 1);
+
+        // Live mic level meter so users can test their mic even alone
+        {
+            ImGui::SameLine();
+            const float mw = std::round(64.0f * ui_scale);
+            const float mh = std::round(8.0f * ui_scale);
+            const ImVec2 mp = ImGui::GetCursorScreenPos();
+            const float my = mp.y + std::round((ImGui::GetTextLineHeight() - mh) * 0.5f);
+            ImDrawList* mdl = ImGui::GetWindowDrawList();
+            mdl->AddRectFilled(ImVec2(mp.x, my), ImVec2(mp.x + mw, my + mh), IM_COL32(24, 28, 34, 255), 3.0f * ui_scale);
+            const float fill = std::clamp(state.voice.mic_level, 0.0f, 1.0f);
+            if (fill > 0.02f) {
+                const ImU32 mcol = state.voice.transmitting ? to_imu32(theme.green) : to_imu32(theme.accent);
+                mdl->AddRectFilled(ImVec2(mp.x, my), ImVec2(mp.x + mw * fill, my + mh), mcol, 3.0f * ui_scale);
+            }
+            mdl->AddRect(ImVec2(mp.x, my), ImVec2(mp.x + mw, my + mh), to_imu32(theme.border), 3.0f * ui_scale);
+            ImGui::Dummy(ImVec2(mw, mh));
+        }
+
+        if (!state.voice.speakers.empty()) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(text_y);
+            std::string spk;
+            for (size_t i = 0; i < state.voice.speakers.size() && i < 3; ++i) {
+                if (i > 0) spk += ", ";
+                spk += state.voice.speakers[i];
+            }
+            ImGui::TextColored(theme.green, "| %s", spk.c_str());
+        } else if (state.voice.transmitting) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(text_y);
+            ImGui::TextColored(theme.green, "| %s", tr(lang, "Speaking...", "Falando...", "Hablando..."));
+        }
+
+        static char ptt_btn_buf[48];
+        if (state.voice.ptt_mode) {
+            const int vk = state.profile.voice_ptt_vk;
+            const char* kname = "V";
+            if (vk >= 'A' && vk <= 'Z') {
+                static char kch[2] = {};
+                kch[0] = static_cast<char>(vk);
+                kch[1] = '\0';
+                kname = kch;
+            } else if (vk == 0x12 || vk == 0xA4) kname = "Alt";
+            else if (vk == 0x10 || vk == 0xA0) kname = "Shift";
+            std::snprintf(ptt_btn_buf, sizeof(ptt_btn_buf), "PTT (%s)##VPtt", kname);
+        }
+        const char* ptt_lbl = state.voice.ptt_mode
+            ? ptt_btn_buf
+            : tr(lang, "Open Mic##VPtt", "Mic Aberto##VPtt", "Mic Abierto##VPtt");
+        const char* mic_lbl = state.voice.mic_muted
+            ? tr(lang, "Mic Off##VMic", "Mic Mudo##VMic", "Mic Mute##VMic")
+            : tr(lang, "Mic On##VMic", "Mic On##VMic", "Mic On##VMic");
+        const char* deaf_lbl = state.voice.deafened
+            ? tr(lang, "Audio Off##VDeaf", "Áudio Off##VDeaf", "Audio Off##VDeaf")
+            : tr(lang, "Audio On##VDeaf", "Áudio On##VDeaf", "Audio On##VDeaf");
+        const char* leave_lbl = tr(lang, "Leave##VLeave", "Sair##VLeave", "Salir##VLeave");
+
+        const float pad_x = ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float item_gap = ImGui::GetStyle().ItemSpacing.x;
+        const float vol_w = std::round(86.0f * ui_scale);
+        const float ptt_w = ImGui::CalcTextSize(ptt_lbl, nullptr, true).x + pad_x;
+        const float mic_w = ImGui::CalcTextSize(mic_lbl, nullptr, true).x + pad_x;
+        const float deaf_w = ImGui::CalcTextSize(deaf_lbl, nullptr, true).x + pad_x;
+        const float leave_w = ImGui::CalcTextSize(leave_lbl, nullptr, true).x + pad_x;
+        const float right_group_w = ptt_w + mic_w + deaf_w + vol_w + leave_w + item_gap * 4.0f + std::round(12.0f * ui_scale);
+        const float ctrl_y = std::round(4.0f * ui_scale) + std::max(0.0f, std::round((inner_h - ImGui::GetFrameHeight()) * 0.5f));
+        const float right_start = total_w - right_group_w;
+        if (right_start > ImGui::GetCursorPosX() + 12.0f) {
+            ImGui::SameLine(right_start);
+        } else {
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosY(ctrl_y);
+        if (ImGui::SmallButton(ptt_lbl)) {
+            if (callbacks.on_voice_toggle_ptt) callbacks.on_voice_toggle_ptt(!state.voice.ptt_mode);
+        }
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ctrl_y);
+        ImGui::PushStyleColor(ImGuiCol_Button, state.voice.mic_muted ? theme.red : theme.card_bg);
+        if (ImGui::SmallButton(mic_lbl)) {
+            if (callbacks.on_voice_toggle_mic) callbacks.on_voice_toggle_mic(!state.voice.mic_muted);
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ctrl_y);
+        ImGui::PushStyleColor(ImGuiCol_Button, state.voice.deafened ? theme.red : theme.card_bg);
+        if (ImGui::SmallButton(deaf_lbl)) {
+            if (callbacks.on_voice_toggle_deafen) callbacks.on_voice_toggle_deafen(!state.voice.deafened);
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ctrl_y);
+        ImGui::SetNextItemWidth(vol_w);
+        int vol_pct = static_cast<int>(std::lround(state.voice.volume * 100.0f));
+        if (ImGui::SliderInt("##VoiceVol", &vol_pct, 0, 200, "%d%%")) {
+            if (callbacks.on_voice_volume_changed) callbacks.on_voice_volume_changed(static_cast<float>(vol_pct) / 100.0f);
+        }
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ctrl_y);
+        if (ImGui::SmallButton(leave_lbl)) {
+            if (callbacks.on_voice_leave) callbacks.on_voice_leave();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+        ImGui::Dummy(ImVec2(0.0f, 3.0f));
+    }
+
+    // Fightcade 2-style Left Sidebar ("Your Rooms" / Joined Game Channels)
+    float content_w = total_w;
+    const bool show_rooms_rail = (state.active_tab == MainTab::Channels && !state.joined_channels.empty());
+    const float rail_w = show_rooms_rail ? std::round(168.0f * ui_scale) : 0.0f;
+    if (show_rooms_rail) {
+        const float rail_h = ImGui::GetContentRegionAvail().y;
+        ImGui::BeginChild("##JoinedRoomsRail", ImVec2(rail_w, rail_h), true);
+        {
+            const float inner_rw = ImGui::GetContentRegionAvail().x;
+            ImGui::TextColored(theme.accent, "%s", tr(lang, "YOUR ROOMS", "SUAS SALAS", "TUS SALAS"));
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            // "+ Games" browse button
+            if (ImGui::Button(tr(lang, "+ Games##RailAdd", "+ Jogos##RailAdd", "+ Juegos##RailAdd"), ImVec2(inner_rw, std::max(26.0f, std::round(28.0f * ui_scale))))) {
+                state.channel_lobby_open = false;
+            }
+            ImGui::Spacing();
+
+            std::string remove_stem;
+            std::string cur_stem_lc = state.channel_lobby_game.empty()
+                ? std::string{}
+                : std::filesystem::path(state.channel_lobby_game).stem().string();
+            for (char& c : cur_stem_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+            for (size_t ri = 0; ri < state.joined_channels.size(); ++ri) {
+                const auto& jc = state.joined_channels[ri];
+                std::string jc_lc = jc.stem;
+                for (char& c : jc_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const bool is_active = state.channel_lobby_open && (jc_lc == cur_stem_lc);
+
+                int pcount = 0;
+                for (const auto& p : state.players) {
+                    if (!p.channel.empty()) {
+                        std::string pc = p.channel;
+                        for (char& c : pc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (pc == jc_lc) ++pcount;
+                    }
+                }
+
+                ImGui::PushID(static_cast<int>(5000 + ri));
+                ImDrawList* rdl = ImGui::GetWindowDrawList();
+                const ImVec2 rp0 = ImGui::GetCursorScreenPos();
+                const float rh = std::max(36.0f, std::round(40.0f * ui_scale));
+                const float close_w = std::round(18.0f * ui_scale);
+                const bool clicked = ImGui::InvisibleButton("##RailRoomBtn", ImVec2(inner_rw - close_w - 2.0f, rh));
+                const bool hov = ImGui::IsItemHovered();
+
+                ImGui::SameLine(0.0f, 2.0f);
+                const bool x_clicked = ImGui::Button("x##RailLeave", ImVec2(close_w, rh));
+
+                rdl->AddRectFilled(rp0, ImVec2(rp0.x + inner_rw - close_w - 2.0f, rp0.y + rh),
+                    is_active ? to_imu32(theme.sel_bg) : (hov ? to_imu32(theme.hover_bg) : to_imu32(theme.card_bg)), 6.0f);
+                rdl->AddRect(rp0, ImVec2(rp0.x + inner_rw - close_w - 2.0f, rp0.y + rh),
+                    is_active ? to_imu32(theme.accent) : to_imu32(theme.border), 6.0f, 0, is_active ? 1.5f : 1.0f);
+
+                const float th_sz = rh - 8.0f;
+                const ImVec2 th0(rp0.x + 4.0f, rp0.y + 4.0f);
+                const ImVec2 th1(th0.x + th_sz, th0.y + th_sz);
+                if (SDL_Texture* tex = atlas.thumbnail(jc.stem)) {
+                    rdl->AddImageRounded(reinterpret_cast<ImTextureID>(tex), th0, th1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f);
+                } else {
+                    rdl->AddRectFilled(th0, th1, to_imu32(theme.panel_bg), 4.0f);
+                }
+
+                const float tx = th1.x + 6.0f;
+                const float max_tx = rp0.x + inner_rw - close_w - 6.0f;
+                rdl->PushClipRect(ImVec2(tx, rp0.y + 2.0f), ImVec2(std::max(tx + 10.0f, max_tx), rp0.y + rh - 2.0f), true);
+                rdl->AddText(ImVec2(tx, rp0.y + 4.0f), is_active ? to_imu32(theme.accent) : to_imu32(theme.text), jc.stem.c_str());
+                char pc_buf[32];
+                std::snprintf(pc_buf, sizeof(pc_buf), "%d %s", pcount, tr(lang, "online", "online", "online"));
+                rdl->AddText(ImVec2(tx, rp0.y + rh - ImGui::GetTextLineHeight() - 3.0f), pcount > 0 ? to_imu32(theme.green) : to_imu32(theme.muted), pc_buf);
+                rdl->PopClipRect();
+
+                if (jc.unread_count > 0 && !is_active) {
+                    char ub[16];
+                    std::snprintf(ub, sizeof(ub), "%d", std::min(99, jc.unread_count));
+                    const ImVec2 uts = ImGui::CalcTextSize(ub);
+                    const float ubw = std::max(uts.x + 8.0f, 18.0f);
+                    const float ubh = ImGui::GetTextLineHeight() + 2.0f;
+                    const float ux0 = rp0.x + inner_rw - close_w - ubw - 6.0f;
+                    const float uy0 = rp0.y + (rh - ubh) * 0.5f;
+                    rdl->AddRectFilled(ImVec2(ux0, uy0), ImVec2(ux0 + ubw, uy0 + ubh), to_imu32(theme.accent), ubh * 0.5f);
+                    rdl->AddText(ImVec2(ux0 + (ubw - uts.x) * 0.5f, uy0 + 1.0f), IM_COL32(10, 14, 20, 255), ub);
+                }
+
+                if (clicked) {
+                    state.joined_channels[ri].unread_count = 0;
+                    state.channel_lobby_game = jc.game;
+                    state.channel_lobby_rom_path = jc.rom_path;
+                    state.channel_lobby_open = true;
+                    state.scroll_channel_chat = true;
+                    if (callbacks.on_channel_changed) callbacks.on_channel_changed(jc.stem);
+                }
+                if (x_clicked) {
+                    remove_stem = jc.stem;
+                }
+                ImGui::PopID();
+            }
+
+            if (!remove_stem.empty()) {
+                std::string rm_lc = remove_stem;
+                for (char& c : rm_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                state.joined_channels.erase(
+                    std::remove_if(state.joined_channels.begin(), state.joined_channels.end(), [&](const LobbyState::JoinedChannel& jc) {
+                        std::string a = jc.stem;
+                        for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        return a == rm_lc;
+                    }),
+                    state.joined_channels.end()
+                );
+                if (rm_lc == cur_stem_lc) {
+                    if (!state.joined_channels.empty()) {
+                        const auto& next = state.joined_channels.front();
+                        state.channel_lobby_game = next.game;
+                        state.channel_lobby_rom_path = next.rom_path;
+                        state.channel_lobby_open = true;
+                        if (callbacks.on_channel_changed) callbacks.on_channel_changed(next.stem);
+                    } else {
+                        state.channel_lobby_open = false;
+                        if (callbacks.on_channel_changed) callbacks.on_channel_changed("");
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, gap);
+        ImGui::BeginGroup();
+        content_w = std::max(360.0f, total_w - rail_w - gap);
+    }
+
+    auto is_translated_item = [](const std::string& full_path) -> bool {
+        std::string lp = full_path;
+        for (char& c : lp) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        static constexpr const char* kFolderHints[] = {
+            "\\traduzidas\\", "/traduzidas/",
+            "\\translated\\", "/translated/",
+            "\\pt-br\\", "/pt-br/",
+            "\\ptbr\\", "/ptbr/",
+            "\\traducao\\", "/traducao/",
+            "\\tradução\\", "/tradução/"
+        };
+        for (const char* hint : kFolderHints) {
+            if (lp.find(hint) != std::string::npos) return true;
+        }
+        std::string fn = std::filesystem::path(full_path).filename().string();
+        for (char& c : fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        static constexpr const char* kTags[] = {
+            "(pt-br)", "[pt-br]", "(ptbr)", "[ptbr]",
+            "(br)", "[br]", "(pt)", "[pt]",
+            "[t+por", "[t-por", "(traduzido)", "[traduzido]",
+            "(traducao)", "[traducao]", "(tradução)", "[tradução]",
+            "(es)", "[es]", "[t+spa", "[t-spa"
+        };
+        for (const char* tag : kTags) {
+            if (fn.find(tag) != std::string::npos) return true;
+        }
+        return false;
+    };
+
+    if ((state.active_tab == MainTab::Channels || state.active_tab == MainTab::Translated) && !state.channel_lobby_open) {
+        const bool want_translated = (state.active_tab == MainTab::Translated);
+        std::vector<ChannelRomItem> ch_items;
+        ch_items.reserve(all_rom_items.size());
+        for (const auto& r : all_rom_items) {
+            if (is_translated_item(r.full_path) == want_translated) {
+                ch_items.push_back({r.title, r.full_path});
+            }
+        }
+        render_channels_view(state, ch_items, atlas, theme, callbacks, ui_scale, gap);
+    } else if (state.active_tab == MainTab::Speedrun) {
         const std::string sr_sel_title = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].title;
         const std::string sr_sel_path = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].full_path;
         render_speedrun_view(state, sr_sel_title, sr_sel_path, atlas, theme, callbacks, ui_scale, gap, is_widescreen);
-        ImGui::End();
-        return;
-    }
-
-    if (state.active_tab == MainTab::Koth) {
+    } else if (state.active_tab == MainTab::Koth) {
         const std::string k_sel_title = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].title;
         const std::string k_sel_path = rom_items.empty() ? std::string{} : rom_items[state.selected_rom_idx].full_path;
         render_koth_view(state, k_sel_title, k_sel_path, atlas, theme, callbacks, ui_scale, gap, is_widescreen);
-        ImGui::End();
-        return;
+    } else {
+    // =========================================================================
+    // PER-GAME LOBBY HEADER BAR (Back to Games + Title + Quick Actions)
+    // =========================================================================
+    const std::string ch_game_stem = state.channel_lobby_game.empty()
+        ? std::string{}
+        : std::filesystem::path(state.channel_lobby_game).stem().string();
+    if (state.channel_lobby_open && !ch_game_stem.empty()) {
+        const float hdr_h = std::max(std::round(46.0f * ui_scale), ImGui::GetTextLineHeight() + 20.0f);
+        ImDrawList* hdl = ImGui::GetWindowDrawList();
+        const ImVec2 hp0 = ImGui::GetCursorScreenPos();
+        hdl->AddRectFilled(hp0, ImVec2(hp0.x + content_w, hp0.y + hdr_h), to_imu32(theme.panel_bg), 8.0f);
+        hdl->AddRect(hp0, ImVec2(hp0.x + content_w, hp0.y + hdr_h), to_imu32(theme.border), 8.0f);
+
+        const float back_w = std::round(94.0f * ui_scale);
+        const float btn_h = std::max(26.0f, std::round(30.0f * ui_scale));
+        const float by = hp0.y + (hdr_h - btn_h) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(hp0.x + 8.0f, by));
+        if (ImGui::Button(tr(lang, "< Games##ChBack", "< Jogos##ChBack", "< Juegos##ChBack"), ImVec2(back_w, btn_h))) {
+            state.channel_lobby_open = false;
+            if (callbacks.on_channel_changed) callbacks.on_channel_changed("");
+        }
+
+        const float th_h = hdr_h - 10.0f;
+        const float th_w = std::round(th_h * 1.35f);
+        const ImVec2 t0(hp0.x + back_w + 16.0f, hp0.y + 5.0f);
+        const ImVec2 t1(t0.x + th_w, t0.y + th_h);
+        if (SDL_Texture* tex = atlas.thumbnail(ch_game_stem)) {
+            hdl->AddImageRounded(reinterpret_cast<ImTextureID>(tex), t0, t1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f);
+        } else {
+            hdl->AddRectFilled(t0, t1, to_imu32(theme.card_bg), 4.0f);
+        }
+
+        const float bw_host = std::round(108.0f * ui_scale);
+        const float bw_off  = std::round(120.0f * ui_scale);
+        const float bw_sr   = std::round(96.0f * ui_scale);
+        const float bw_rank = std::round(94.0f * ui_scale);
+        const float bgap = std::round(6.0f * ui_scale);
+        const float btns_total = bw_host + bw_off + bw_sr + bw_rank + bgap * 3.0f;
+
+        hdl->PushClipRect(ImVec2(t1.x + 10.0f, hp0.y + 4.0f), ImVec2(std::max(t1.x + 60.0f, hp0.x + content_w - btns_total - 20.0f), hp0.y + hdr_h - 4.0f), true);
+        hdl->AddText(ImVec2(t1.x + 10.0f, hp0.y + (hdr_h - ImGui::GetTextLineHeight()) * 0.5f), to_imu32(theme.accent), ch_game_stem.c_str());
+        hdl->PopClipRect();
+
+        float bx = hp0.x + content_w - btns_total - 10.0f;
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
+        if (ImGui::Button(tr(lang, "Host Room##ChHdrHost", "Criar Sala##ChHdrHost", "Crear Sala##ChHdrHost"), ImVec2(bw_host, btn_h))) {
+            state.host_draft.game_name = state.channel_lobby_game;
+            state.host_draft.rom_path = state.channel_lobby_rom_path;
+            state.host_draft.delay_frames = state.profile.default_delay;
+            state.active_modal = ModalType::HostMatch;
+        }
+        ImGui::PopStyleColor(2);
+        bx += bw_host + bgap;
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        if (ImGui::Button(tr(lang, "Play Offline##ChHdrOff", "Jogar Offline##ChHdrOff", "Jugar Offline##ChHdrOff"), ImVec2(bw_off, btn_h))) {
+            if (callbacks.on_launch_rom_offline) {
+                callbacks.on_launch_rom_offline(state.channel_lobby_rom_path, state.channel_lobby_game, false);
+            }
+        }
+        bx += bw_off + bgap;
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        if (ImGui::Button(tr(lang, "Speedrun##ChHdrSr", "Speedrun##ChHdrSr", "Speedrun##ChHdrSr"), ImVec2(bw_sr, btn_h))) {
+            if (callbacks.on_launch_rom_offline) {
+                callbacks.on_launch_rom_offline(state.channel_lobby_rom_path, state.channel_lobby_game, true);
+            }
+        }
+        bx += bw_sr + bgap;
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        if (ImGui::Button(tr(lang, "Rankings##ChHdrRank", "Ranking##ChHdrRank", "Ranking##ChHdrRank"), ImVec2(bw_rank, btn_h))) {
+            std::snprintf(state.speedrun_game_filter, sizeof(state.speedrun_game_filter), "%s", ch_game_stem.c_str());
+            state.active_tab = MainTab::Speedrun;
+        }
+
+        ImGui::SetCursorScreenPos(ImVec2(hp0.x, hp0.y + hdr_h + 6.0f));
     }
 
     // =========================================================================
     // MAIN CONTENT: CHAT | PLAYING MATCHES | PLAYERS
     // =========================================================================
     const float body_h = ImGui::GetContentRegionAvail().y;
-    const float avail_cols_w = std::max(360.0f, total_w - gap * 2.0f);
+    const float avail_cols_w = std::max(360.0f, content_w - gap * 2.0f);
     float players_w = 400.0f;
     float matches_w = 360.0f;
     float chat_w = 400.0f;
     if (is_widescreen) {
-        players_w = 340.0f;
-        matches_w = std::clamp(std::floor(total_w * 0.31f), 360.0f, 440.0f);
-        chat_w = std::max(260.0f, avail_cols_w - players_w - matches_w);
+        players_w = 310.0f;
+        matches_w = std::clamp(std::floor(content_w * 0.29f), 300.0f, 420.0f);
+        chat_w = std::max(240.0f, avail_cols_w - players_w - matches_w);
     } else {
         // 4:3 / smaller resolution: distribute proportionally so PLAYERS is never cut off
         players_w = std::floor(avail_cols_w * 0.29f);
@@ -1061,14 +1784,31 @@ void render_lobby_dashboard(
         chat_w = std::max(120.0f, avail_cols_w - players_w - matches_w);
     }
 
-    // 1. LIVE LOBBY CHAT
+    // 1. PER-GAME CHANNEL CHAT
     ImGui::BeginChild("##CenterChat", ImVec2(chat_w, body_h), true);
     {
-        ImGui::TextColored(theme.accent, "%s", tr(lang, "LIVE LOBBY CHAT", "CHAT DO LOBBY", "CHAT DEL LOBBY"));
-        ImGui::SameLine();
-        ImGui::TextColored(theme.muted, "- %s", state.status_banner.c_str());
-        const float after_status_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
-        {
+        const bool in_ch = state.channel_lobby_open && !ch_game_stem.empty();
+        auto& active_msgs = in_ch ? state.channel_chats[ch_game_stem] : state.chat_messages;
+        char* active_input = in_ch ? state.channel_chat_input : state.chat_input;
+        const size_t active_input_sz = in_ch ? sizeof(state.channel_chat_input) : sizeof(state.chat_input);
+        bool& active_scroll = in_ch ? state.scroll_channel_chat : state.scroll_chat_to_bottom;
+
+        if (in_ch) {
+            char ver_buf[32];
+            std::snprintf(ver_buf, sizeof(ver_buf), "r%d", ROLLBACK_CLIENT_BUILD_REV);
+            const float vw = ImGui::CalcTextSize(ver_buf).x;
+            const float max_title_w = std::max(60.0f, ImGui::GetWindowWidth() - vw - 36.0f);
+            const ImVec2 cp0 = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->PushClipRect(cp0, ImVec2(cp0.x + max_title_w, cp0.y + ImGui::GetTextLineHeight() + 4.0f), true);
+            ImGui::TextColored(theme.accent, "CHAT - %s", ch_game_stem.c_str());
+            ImGui::GetWindowDrawList()->PopClipRect();
+            ImGui::SameLine(ImGui::GetWindowWidth() - vw - 14.0f);
+            ImGui::TextColored(theme.muted, "%s", ver_buf);
+        } else {
+            ImGui::TextColored(theme.accent, "%s", tr(lang, "LIVE LOBBY CHAT", "CHAT DO LOBBY", "CHAT DEL LOBBY"));
+            ImGui::SameLine();
+            ImGui::TextColored(theme.muted, "- %s", state.status_banner.c_str());
+            const float after_status_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
             char ver_buf[48];
             std::snprintf(ver_buf, sizeof(ver_buf), "v%s (rev %d)", ROLLBACK_CLIENT_APP_VERSION, ROLLBACK_CLIENT_BUILD_REV);
             const float vw = ImGui::CalcTextSize(ver_buf).x;
@@ -1085,7 +1825,15 @@ void render_lobby_dashboard(
         const float input_row_h = chat_input_h + ImGui::GetStyle().ItemSpacing.y + 4.0f;
         const float log_h = std::max(60.0f, ImGui::GetContentRegionAvail().y - input_row_h);
         ImGui::BeginChild("##ChatLog", ImVec2(0.0f, log_h), false);
-        for (const auto& msg : state.chat_messages) {
+        if (active_msgs.empty() && in_ch) {
+            ImGui::PushStyleColor(ImGuiCol_Text, theme.muted);
+            ImGui::TextWrapped("%s", tr(lang,
+                "Welcome to this game's lobby! Say hi or host a room.",
+                "Bem-vindo ao lobby deste jogo! Mande um oi ou crie uma sala.",
+                "¡Bienvenido al lobby de este juego! Saluda o crea una sala."));
+            ImGui::PopStyleColor();
+        }
+        for (const auto& msg : active_msgs) {
             ImGui::TextColored(theme.muted, "[%s]", msg.timestamp.c_str());
             ImGui::SameLine();
             if (msg.is_system) {
@@ -1096,9 +1844,9 @@ void render_lobby_dashboard(
             ImGui::SameLine();
             ImGui::TextWrapped("%s", msg.text.c_str());
         }
-        if (state.scroll_chat_to_bottom) {
+        if (active_scroll) {
             ImGui::SetScrollHereY(1.0f);
-            state.scroll_chat_to_bottom = false;
+            active_scroll = false;
         }
         ImGui::EndChild();
 
@@ -1109,8 +1857,8 @@ void render_lobby_dashboard(
         const bool enter_pressed = ImGui::InputTextWithHint(
             "##ChatInput",
             tr(lang, "Type a message and press Enter...", "Digite uma mensagem e pressione Enter...", "Escribe un mensaje y presiona Enter..."),
-            state.chat_input,
-            sizeof(state.chat_input),
+            active_input,
+            active_input_sz,
             ImGuiInputTextFlags_EnterReturnsTrue
         );
         ImGui::PopStyleVar();
@@ -1123,12 +1871,16 @@ void render_lobby_dashboard(
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.42f));
         const bool send_clicked = ImGui::Button(tr(lang, "Send##LobbySend", "Enviar##LobbySend", "Enviar##LobbySend"), ImVec2(send_w, chat_input_h));
         ImGui::PopStyleVar(2);
-        if ((enter_pressed || send_clicked) && state.chat_input[0] != '\0') {
-            if (callbacks.on_send_chat) {
-                callbacks.on_send_chat(state.chat_input);
+        if ((enter_pressed || send_clicked) && active_input[0] != '\0') {
+            if (in_ch) {
+                if (callbacks.on_send_channel_chat) {
+                    callbacks.on_send_channel_chat(ch_game_stem, active_input);
+                }
+            } else if (callbacks.on_send_chat) {
+                callbacks.on_send_chat(active_input);
             }
-            state.chat_input[0] = '\0';
-            state.scroll_chat_to_bottom = true;
+            active_input[0] = '\0';
+            active_scroll = true;
         }
     }
     ImGui::EndChild();
@@ -1158,15 +1910,28 @@ void render_lobby_dashboard(
             ImGui::Separator();
             ImGui::Spacing();
 
-            if (state.open_hosts.empty()) {
+            auto host_matches_ch = [&](const std::string& game_str) -> bool {
+                if (!state.channel_lobby_open || ch_game_stem.empty()) return true;
+                std::string a = std::filesystem::path(game_str).stem().string();
+                std::string b = ch_game_stem;
+                for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                for (char& c : b) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return a == b;
+            };
+            bool any_host = false;
+            for (const auto& h : state.open_hosts) {
+                if (host_matches_ch(h.game)) { any_host = true; break; }
+            }
+            if (!any_host) {
                 ImGui::TextWrapped("%s", tr(lang,
-                    "No open hosts yet. Select a ROM above and click Host Match.",
-                    "Nenhuma sala aberta. Selecione uma ROM acima e clique em Criar Sala.",
-                    "No hay salas abiertas. Selecciona una ROM arriba y haz clic en Crear Sala."));
+                    "No open hosts for this game yet. Click Host Room above.",
+                    "Nenhuma sala aberta para este jogo ainda. Clique em Criar Sala acima.",
+                    "No hay salas abiertas para este juego aún. Haz clic en Crear Sala arriba."));
             } else {
                 for (const auto& host : state.open_hosts) {
+                    if (!host_matches_ch(host.game)) continue;
                     std::string host_country = host.is_self ? state.profile.country : "US";
-                    int host_ping = host.is_self ? 0 : 24;
+                    int host_ping = host.is_self ? 0 : -1;
                     for (const auto& p : state.players) {
                         if ((!host.host_id.empty() && p.id == host.host_id) || p.name == host.host_name) {
                             host_country = p.country;
@@ -1543,14 +2308,36 @@ void render_lobby_dashboard(
 
     ImGui::SameLine(0.0f, gap);
 
-    // 3. RIGHT COLUMN (PLAYERS)
+    // 3. RIGHT COLUMN (PLAYERS - scoped to current game channel)
     ImGui::BeginChild("##PlayersColumn", ImVec2(players_w, body_h), true);
     {
+        auto in_current_channel = [&](const std::string& ch) -> bool {
+            if (!state.channel_lobby_open || ch_game_stem.empty()) return true;
+            if (ch.empty()) return false;
+            std::string a = ch, b = ch_game_stem;
+            for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            for (char& c : b) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return a == b;
+        };
+        auto game_matches_channel = [&](const std::string& game_str) -> bool {
+            if (!state.channel_lobby_open || ch_game_stem.empty()) return true;
+            std::string a = std::filesystem::path(game_str).stem().string();
+            std::string b = ch_game_stem;
+            for (char& c : a) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            for (char& c : b) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return a == b;
+        };
+        size_t visible_player_count = 0;
+        for (const auto& p : state.players) {
+            if (p.is_self || in_current_channel(p.channel)) {
+                visible_player_count++;
+            }
+        }
         const float hdr_y = ImGui::GetCursorPosY();
         const float hdr_pad_y = std::round(2.0f * ui_scale);
         const float combo_h = ImGui::GetTextLineHeight() + hdr_pad_y * 2.0f;
         ImGui::SetCursorPosY(hdr_y + std::max(0.0f, (combo_h - ImGui::GetTextLineHeight()) * 0.5f));
-        ImGui::TextColored(theme.accent, tr(lang, "PLAYERS (%zu)", "JOGADORES (%zu)", "JUGADORES (%zu)"), state.players.size());
+        ImGui::TextColored(theme.accent, tr(lang, "PLAYERS (%zu)", "JOGADORES (%zu)", "JUGADORES (%zu)"), visible_player_count);
         {
             bool self_playing = false;
             for (const auto& sp : state.players) {
@@ -1612,7 +2399,7 @@ void render_lobby_dashboard(
         {
             ImGui::TextColored(theme.green, "%s", tr(lang, "AVAILABLE", "DISPONÍVEL", "DISPONIBLE"));
             for (const auto& p : state.players) {
-                if (p.status == PlayerStatus::Available) {
+                if (p.status == PlayerStatus::Available && (p.is_self || in_current_channel(p.channel))) {
                     draw_player_row(state, p, atlas, theme, true, ui_scale);
                 }
             }
@@ -1628,6 +2415,7 @@ void render_lobby_dashboard(
             ImGui::TextColored(theme.accent, "%s", tr(lang, "PLAYING", "JOGANDO", "JUGANDO"));
             ImDrawList* pdl = ImGui::GetWindowDrawList();
             for (const auto& match : state.live_matches) {
+                if (!game_matches_channel(match.game)) continue;
                 ImGui::PushID(match.id.c_str());
                 const float mw = ImGui::GetContentRegionAvail().x;
                 const float mh = std::max(30.0f, std::round(44.0f * ui_scale));
@@ -1737,7 +2525,7 @@ void render_lobby_dashboard(
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
             ImGui::TextColored(theme.sub, "%s", tr(lang, "UNAVAILABLE", "INDISPONÍVEL", "NO DISPONIBLE"));
             for (const auto& p : state.players) {
-                if (p.status != PlayerStatus::Available) {
+                if (p.status != PlayerStatus::Available && (p.is_self || in_current_channel(p.channel))) {
                     draw_player_row(state, p, atlas, theme, false, ui_scale);
                 }
             }
@@ -1746,6 +2534,55 @@ void render_lobby_dashboard(
         ImGui::EndChild();
     }
     ImGui::EndChild();
+    } // end Lobby tab else-branch
+
+    if (show_rooms_rail) {
+        ImGui::EndGroup();
+    }
+
+    // Launch Mode prompt (Offline vs Speedrun) when double-clicking a ROM from Lobby or Channels
+    const char* launch_popup_title = tr(lang,
+        "How do you want to play?##LaunchModePrompt",
+        "Como você quer jogar?##LaunchModePrompt",
+        "¿Cómo quieres jugar?##LaunchModePrompt");
+    if (state.launch_mode_prompt_open) {
+        ImGui::OpenPopup(launch_popup_title);
+    }
+    if (ImGui::BeginPopupModal(launch_popup_title, &state.launch_mode_prompt_open, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const std::string game_stem = std::filesystem::path(state.launch_mode_game_name).stem().string();
+        ImGui::TextColored(theme.accent, "%s", game_stem.c_str());
+        ImGui::Spacing();
+        ImGui::TextColored(theme.muted, "%s", tr(lang,
+            "Choose Offline play or Speedrun mode (F8 Reset | F10 Pause | F11 Save).",
+            "Escolha Jogar Offline ou modo Speedrun (F8 Zerar | F10 Pausar | F11 Salvar).",
+            "Elige Jugar Offline o modo Speedrun (F8 Reiniciar | F10 Pausar | F11 Guardar)."));
+        ImGui::Spacing();
+        if (ImGui::Button(tr(lang, "Play Offline##LmOff", "Jogar Offline##LmOff", "Jugar Offline##LmOff"), ImVec2(160.0f * ui_scale, 32.0f * ui_scale))) {
+            if (callbacks.on_launch_rom_offline) {
+                callbacks.on_launch_rom_offline(state.launch_mode_rom_path, state.launch_mode_game_name, false);
+            }
+            state.launch_mode_prompt_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(theme.green.x * 1.1f, theme.green.y * 1.1f, theme.green.z * 1.1f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.04f, 0.08f, 0.05f, 1.0f));
+        if (ImGui::Button(tr(lang, "Start Speedrun##LmSr", "Iniciar Speedrun##LmSr", "Iniciar Speedrun##LmSr"), ImVec2(160.0f * ui_scale, 32.0f * ui_scale))) {
+            if (callbacks.on_launch_rom_offline) {
+                callbacks.on_launch_rom_offline(state.launch_mode_rom_path, state.launch_mode_game_name, true);
+            }
+            state.launch_mode_prompt_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::SameLine();
+        if (ImGui::Button(tr(lang, "Cancel##LmCancel", "Cancelar##LmCancel", "Cancelar##LmCancel"), ImVec2(96.0f * ui_scale, 32.0f * ui_scale))) {
+            state.launch_mode_prompt_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 
     ImGui::End();
 }

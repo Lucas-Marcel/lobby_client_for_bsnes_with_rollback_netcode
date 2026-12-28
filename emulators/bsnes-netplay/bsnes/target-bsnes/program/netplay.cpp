@@ -38,10 +38,111 @@ auto Program::netplayApplyDeterministicSettings() -> void {
     emulator->configure("Hacks/SuperFX/Overclock", "100");
 }
 
+namespace {
+struct ReplayRecorder {
+    FILE* fp = nullptr;
+    uint32_t frames = 0;
+    bool failed = false;
+    void stop() {
+        if (fp) {
+            fflush(fp);
+            fclose(fp);
+            fp = nullptr;
+        }
+        frames = 0;
+        failed = false;
+    }
+    void start(const string& path, const string& game, const string& p1, const string& p2, const serializer& state) {
+        stop();
+        if (!path || state.size() == 0) return;
+#ifdef _WIN32
+        std::wstring wpath;
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, (const char*)path, -1, nullptr, 0);
+        if (wlen > 1) {
+            wpath.resize(wlen - 1);
+            MultiByteToWideChar(CP_UTF8, 0, (const char*)path, -1, wpath.data(), wlen);
+            fp = _wfopen(wpath.c_str(), L"wb");
+        }
+        if (!fp) fp = fopen((const char*)path, "wb");
+#else
+        fp = fopen((const char*)path, "wb");
+#endif
+        if (!fp) return;
+        static const char kMagic[8] = {'S','B','R','E','P','1',0,0};
+        fwrite(kMagic, 1, 8, fp);
+        auto esc = [](const string& in) -> string {
+            string out;
+            for (char c : in) {
+                if (c == '"' || c == '\\') out.append('\\');
+                else if (c == '\r' || c == '\n') continue;
+                out.append(c);
+            }
+            return out;
+        };
+        time_t now = time(nullptr);
+        struct tm tmBuf{};
+#ifdef _WIN32
+        localtime_s(&tmBuf, &now);
+#else
+        localtime_r(&now, &tmBuf);
+#endif
+        char ts[32] = {};
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M", &tmBuf);
+        string hdr = {"{\"game\":\"", esc(game), "\",\"p1\":\"", esc(p1), "\",\"p2\":\"", esc(p2), "\",\"ts\":\"", ts, "\"}"};
+        uint32_t hlen = (uint32_t)hdr.size();
+        fwrite(&hlen, 4, 1, fp);
+        fwrite(hdr.data(), 1, hlen, fp);
+        uint32_t slen = (uint32_t)state.size();
+        fwrite(&slen, 4, 1, fp);
+        fwrite(state.data(), 1, slen, fp);
+        fflush(fp);
+    }
+    void recordFrame(uint16_t b1, uint16_t b2) {
+        if (!fp || failed) return;
+        uint16_t rec[2] = {b1, b2};
+        if (fwrite(rec, 2, 2, fp) != 2) {
+            failed = true;
+            return;
+        }
+        frames++;
+        if ((frames % 60) == 0) fflush(fp);
+    }
+};
+
+struct ReplayPlayer {
+    FILE* fp = nullptr;
+    bool paused = false;
+    bool finished = false;
+    bool spacePrev = false;
+    uint32_t frame = 0;
+    string p1;
+    string p2;
+    void stop() {
+        if (fp) {
+            fclose(fp);
+            fp = nullptr;
+        }
+        paused = false;
+        finished = false;
+        frame = 0;
+    }
+};
+
+ReplayRecorder g_replayRecorder;
+ReplayPlayer g_replayPlayer;
+uint16_t g_offlineReplayButtons[2] = {0, 0};
+bool g_offlineReplayRecording = false;
+} // namespace
+
 auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay, vector<string>& remotes, vector<string> &spectators, bool detectDesyncs) -> void {
     if(netplay.mode != Netplay::Mode::Inactive) return;
 
     netplay.instance = {"p", port};
+    netplayStartMs = chrono::millisecond();
+    netplayHasAdvanced = false;
+    netplayLastPort = port;
+    netplayLastRollback = rollback;
+    netplayLastDelay = delay;
 
     int numPlayers = remotes.size();
 
@@ -64,7 +165,17 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
     emulator->power();
 
     // calculate state size AFTER power with forced settings
-    const int stateSize = emulator->serialize(0).size();
+    const serializer initSerial = emulator->serialize(0);
+    const int stateSize = initSerial.size();
+    if(local < numPlayers && replayRecordPath) {
+        const string rGame = emulator->title() ? emulator->title() : string{"SNES"};
+        const string rP1 = netplayP1Name ? netplayP1Name : string{"P1"};
+        const string rP2 = netplayP2Name ? netplayP2Name : string{"P2"};
+        // Save synchronized (portable) state without raw libco coroutine stacks
+        // so replays work across process restarts and on other machines.
+        const serializer portableInit = emulator->serialize(1);
+        g_replayRecorder.start(replayRecordPath, rGame, rP1, rP2, portableInit.size() > 0 ? portableInit : initSerial);
+    }
 
     netplay.config.num_players = numPlayers;
     netplay.config.input_size = sizeof(Netplay::Buttons);
@@ -184,6 +295,9 @@ auto Program::netplayStop() -> void {
     if (netplay.mode == Netplay::Mode::Inactive) return;
 
     netplayMode(Netplay::Inactive);
+    g_replayRecorder.stop();
+    g_replayPlayer.stop();
+    replayActive = false;
     
     gekko_destroy(&netplay.session);
     netplay.session = nullptr; 
@@ -253,6 +367,42 @@ auto Program::netplayRun() -> bool {
         return true;
     }
 
+    if(netplay.mode == Netplay::Running && replayActive) {
+#ifdef _WIN32
+        const bool escDown = focused() && g_replayPlayer.frame > 15 && ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0);
+        const bool spDown  = focused() && ((GetAsyncKeyState(VK_SPACE)  & 0x8000) != 0);
+        if(escDown) {
+            netplayStop();
+            quit();
+            return true;
+        }
+        if(spDown && !g_replayPlayer.spacePrev && !g_replayPlayer.finished) {
+            g_replayPlayer.paused = !g_replayPlayer.paused;
+            showMessage(g_replayPlayer.paused ? "Replay Paused (Space=Resume)" : "Replay Resumed");
+        }
+        g_replayPlayer.spacePrev = spDown;
+#endif
+        if(g_replayPlayer.paused || g_replayPlayer.finished) {
+            audio.clear();
+            viewportRefresh();
+            usleep(16 * 1000);
+            return true;
+        }
+        uint16_t rec[2] = {0, 0};
+        if(!g_replayPlayer.fp || fread(rec, 2, 2, g_replayPlayer.fp) != 2) {
+            g_replayPlayer.finished = true;
+            showMessage("Replay Finished (Esc=Close)");
+            return true;
+        }
+        if(netplay.inputs.size() >= 2) {
+            netplay.inputs[0].u.value = rec[0];
+            netplay.inputs[1].u.value = rec[1];
+        }
+        emulator->run();
+        g_replayPlayer.frame++;
+        return true;
+    }
+
 #ifdef _WIN32
     if(netplay.mode == Netplay::Running && netplay.spectating) {
         extern auto spectateRunFrame(Program& prog) -> void;
@@ -263,6 +413,24 @@ auto Program::netplayRun() -> bool {
 
     if(netplay.mode == Netplay::Running) {
         gekko_network_poll(netplay.session);
+        if(!netplay.spectating && netplayConnMode == "P2P" && !netplayFallbackUsed && !netplayHasAdvanced
+        && netplayServerHost && (chrono::millisecond() - netplayStartMs) >= 3500) {
+            netplayFallbackUsed = true;
+            netplayConnMode = "RELAY";
+            const uint16 fbPort = netplayLastPort;
+            const uint8 fbLocal = netplayLocalPlayer;
+            const uint8 fbRollback = netplayLastRollback;
+            const uint8 fbDelay = netplayLastDelay;
+            const string relayAddr = {netplayServerHost, ":7005"};
+            netplayStop();
+            netplayPeers.reset();
+            netplayPeers.append(relayAddr);
+            vector<string> emptySpecs;
+            netplayStart(fbPort, fbLocal, fbRollback, fbDelay, netplayPeers, emptySpecs, true);
+            showMessage("P2P blocked - auto-switched to Relay!");
+            netplay.chat.messages.append({"P2P blocked - switched to Relay!", chrono::millisecond(), 6000});
+            return true;
+        }
     }
 
     netplay.counter++;
@@ -428,6 +596,10 @@ auto Program::netplayRun() -> bool {
             didAdvance = true;
             if(!ev->data.adv.rolling_back && !ev->data.adv.running_ahead) {
                 didDisplayFrame = true;
+                netplayHasAdvanced = true;
+                const uint16_t rb1 = (uint16_t)netplay.inputs[0].u.value;
+                const uint16_t rb2 = (netplay.config.num_players > 1) ? (uint16_t)netplay.inputs[1].u.value : 0;
+                g_replayRecorder.recordFrame(rb1, rb2);
             }
             break;
         }
@@ -1283,6 +1455,130 @@ auto Program::drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint 
     osdDrawText3x5(output, stride, boxX + boxW - 2, height, boxX + 104, boxY + 6, 0xFFF1F5F9u, string{vbuf}, true);
 }
 
+auto Program::writeSpeedrunResult(bool saved) -> void {
+    if(!speedrunResultPath) return;
+    const uint64 ms = (uint64)((double)speedrunFrames * 1000.0 / 60.0988138974405);
+    string content = {
+        "ms=", ms, "\n",
+        "frames=", speedrunFrames, "\n",
+        "saved=", saved ? 1 : 0, "\n"
+    };
+    string tmpPath = {speedrunResultPath, ".tmp"};
+    if(file::write(tmpPath, content)) {
+        file::move(tmpPath, speedrunResultPath);
+    } else {
+        file::write(speedrunResultPath, content);
+    }
+}
+
+auto Program::drawSpeedrunOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
+    if(!speedrunMode || netplay.mode == Netplay::Running || !output || width < 120 || height < 48) return;
+
+    if(!speedrunStarted) {
+        speedrunStarted = true;
+        speedrunFrames = 0;
+        speedrunPaused = false;
+        speedrunSaved = false;
+    }
+
+#if defined(_WIN32)
+    static bool srF8Was = false;
+    static bool srF10Was = false;
+    static bool srF11Was = false;
+    DWORD fgPid = 0;
+    const HWND fgHwnd = GetForegroundWindow();
+    if(fgHwnd) GetWindowThreadProcessId(fgHwnd, &fgPid);
+    const bool isFocused = (fgPid == GetCurrentProcessId());
+    const bool f8Down  = isFocused && ((GetAsyncKeyState(VK_F8)  & 0x8000) != 0);
+    const bool f10Down = isFocused && ((GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+    const bool f11Down = isFocused && ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);
+    if(f8Down && !srF8Was) {
+        speedrunFrames = 0;
+        speedrunPaused = false;
+        speedrunSaved = false;
+        writeSpeedrunResult(false);
+    }
+    if(f10Down && !srF10Was) {
+        speedrunPaused = !speedrunPaused;
+        writeSpeedrunResult(false);
+    }
+    if(f11Down && !srF11Was && speedrunFrames > 0) {
+        speedrunPaused = true;
+        speedrunSaved = true;
+        writeSpeedrunResult(true);
+    }
+    srF8Was  = f8Down;
+    srF10Was = f10Down;
+    srF11Was = f11Down;
+#endif
+
+    if(!speedrunPaused) {
+        speedrunFrames++;
+        if((speedrunFrames % 60) == 0) {
+            writeSpeedrunResult(false);
+        }
+    }
+
+    const uint64 totalMs = (uint64)((double)speedrunFrames * 1000.0 / 60.0988138974405);
+    const uint64 ms   = totalMs % 1000;
+    const uint64 secs = (totalMs / 1000) % 60;
+    const uint64 mins = (totalMs / 60000) % 60;
+    const uint64 hrs  = totalMs / 3600000;
+
+    char tbuf[32];
+    if(hrs > 0) {
+        snprintf(tbuf, sizeof(tbuf), "%02llu:%02llu:%02llu.%03llu",
+            (unsigned long long)hrs, (unsigned long long)mins,
+            (unsigned long long)secs, (unsigned long long)ms);
+    } else {
+        snprintf(tbuf, sizeof(tbuf), "%02llu:%02llu.%03llu",
+            (unsigned long long)mins, (unsigned long long)secs,
+            (unsigned long long)ms);
+    }
+
+    const char* badge = speedrunSaved ? "SAVED" : (speedrunPaused ? "PAUSE" : "RUN");
+    const uint32_t borderCol = speedrunSaved ? 0xFF4ADE80u : (speedrunPaused ? 0xFFF59E0Bu : 0xFF22C55Eu);
+    const uint32_t textCol   = speedrunSaved ? 0xFF86EFACu : (speedrunPaused ? 0xFFFDE68Au : 0xFFF1F5F9u);
+
+    const uint stride = pitchBytes >> 2;
+    const uint timeLen = (uint)strlen(tbuf);
+    const uint badgeLen = (uint)strlen(badge);
+    const uint boxW = max(68u, (timeLen * 4u) + (badgeLen * 4u) + 14u);
+    const uint boxH = 13u;
+    const uint boxX = (width > boxW + 6u) ? (width - boxW - 6u) : 2u;
+    const uint boxY = 6u;
+
+    // Dark translucent backdrop
+    for(uint py = boxY; py < min(height, boxY + boxH); ++py) {
+        uint32_t* row = output + py * stride;
+        for(uint px = boxX; px < min(width, boxX + boxW); ++px) {
+            uint32_t p = row[px];
+            uint32_t r = ((p >> 16) & 255) >> 2;
+            uint32_t g = ((p >>  8) & 255) >> 2;
+            uint32_t b = ((p >>  0) & 255) >> 2;
+            row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    auto fillRect = [&](uint rx, uint ry, uint rw, uint rh, uint32_t col) {
+        const uint x1 = min(width, rx + rw);
+        const uint y1 = min(height, ry + rh);
+        for(uint py = ry; py < y1; ++py) {
+            uint32_t* row = output + py * stride;
+            for(uint px = rx; px < x1; ++px) row[px] = col;
+        }
+    };
+
+    fillRect(boxX, boxY, boxW, 1, borderCol);
+    fillRect(boxX, boxY + boxH - 1, boxW, 1, borderCol);
+    fillRect(boxX, boxY, 1, boxH, borderCol);
+    fillRect(boxX + boxW - 1, boxY, 1, boxH, borderCol);
+
+    osdDrawText3x5(output, stride, boxX + boxW - 2, height, boxX + 4, boxY + 4, borderCol, string{badge}, true);
+    const uint tx = boxX + 4 + badgeLen * 4u + 5u;
+    osdDrawText3x5(output, stride, boxX + boxW - 2, height, tx, boxY + 4, textCol, string{tbuf}, true);
+}
+
 auto Program::netplayDrawPlayers(uint32_t* output, uint pitchBytes, uint width, uint height) -> void {
     if(!output || width < 128 || height < 64) return;
     if(!netplay.stats.showPlayersHud) return;
@@ -2060,6 +2356,194 @@ static void spectateTerminateHandler() {
     _exit(134);
 }
 
+auto Program::offlineReplayRecordStart() -> void {
+    g_replayRecorder.stop();
+    g_offlineReplayRecording = false;
+    g_offlineReplayButtons[0] = 0;
+    g_offlineReplayButtons[1] = 0;
+    if(!replayRecordPath || !emulator->loaded()) return;
+
+    emulator->connect(0, Netplay::Device::Gamepad);
+    emulator->connect(1, Netplay::Device::Gamepad);
+    netplayApplyDeterministicSettings();
+    emulator->power();
+
+    const serializer portableInit = emulator->serialize(1);
+    if(portableInit.size() == 0) return;
+
+    const string rGame = emulator->title() ? emulator->title() : string{"SNES"};
+    const string rP1 = netplayP1Name ? netplayP1Name : string{"Player"};
+    const string rP2 = netplayP2Name ? netplayP2Name : (speedrunMode ? string{"Speedrun"} : string{"Offline"});
+    g_replayRecorder.start(replayRecordPath, rGame, rP1, rP2, portableInit);
+    g_offlineReplayRecording = (g_replayRecorder.fp != nullptr);
+}
+
+auto Program::offlineReplayRecordStop() -> void {
+    if(g_offlineReplayRecording) {
+        g_replayRecorder.stop();
+        g_offlineReplayRecording = false;
+    }
+    g_offlineReplayButtons[0] = 0;
+    g_offlineReplayButtons[1] = 0;
+}
+
+auto Program::offlineReplayCaptureInput(uint port, uint button, int16 value) -> void {
+    if(!g_offlineReplayRecording || port > 1) return;
+    Netplay::Buttons b{};
+    b.u.value = (int16)g_offlineReplayButtons[port];
+    const uint16_t bit = value ? 1 : 0;
+    switch(button) {
+        case Netplay::SnesButton::B: b.u.btn.b = bit; break;
+        case Netplay::SnesButton::Y: b.u.btn.y = bit; break;
+        case Netplay::SnesButton::Select: b.u.btn.select = bit; break;
+        case Netplay::SnesButton::Start: b.u.btn.start = bit; break;
+        case Netplay::SnesButton::Up: b.u.btn.up = bit; break;
+        case Netplay::SnesButton::Down: b.u.btn.down = bit; break;
+        case Netplay::SnesButton::Left: b.u.btn.left = bit; break;
+        case Netplay::SnesButton::Right: b.u.btn.right = bit; break;
+        case Netplay::SnesButton::A: b.u.btn.a = bit; break;
+        case Netplay::SnesButton::X: b.u.btn.x = bit; break;
+        case Netplay::SnesButton::L: b.u.btn.l = bit; break;
+        case Netplay::SnesButton::R: b.u.btn.r = bit; break;
+        default: break;
+    }
+    g_offlineReplayButtons[port] = (uint16_t)b.u.value;
+}
+
+auto Program::offlineReplayRecordFrame() -> void {
+    if(!g_offlineReplayRecording) return;
+    g_replayRecorder.recordFrame(g_offlineReplayButtons[0], g_offlineReplayButtons[1]);
+    g_offlineReplayButtons[0] = 0;
+    g_offlineReplayButtons[1] = 0;
+}
+
+auto Program::netplayReplayPlayStart() -> void {
+    g_replayPlayer.stop();
+    string rpath = replayPlayPath;
+    rpath.trim("\"", "\"");
+    if(!rpath) return;
+    FILE* fp = nullptr;
+#ifdef _WIN32
+    {
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, (const char*)rpath, -1, nullptr, 0);
+        if (wlen > 1) {
+            std::wstring wpath(wlen - 1, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, (const char*)rpath, -1, wpath.data(), wlen);
+            fp = _wfopen(wpath.c_str(), L"rb");
+        }
+    }
+    if(!fp) fp = fopen((const char*)rpath, "rb");
+#else
+    fp = fopen((const char*)rpath, "rb");
+#endif
+    if(!fp) {
+        MessageDialog({"Replay error: cannot open file:\n", rpath}).error();
+        showMessage("Replay error: cannot open file");
+        return;
+    }
+    char magic[8] = {};
+    if(fread(magic, 1, 8, fp) != 8 || memcmp(magic, "SBREP1\0\0", 8) != 0) {
+        fclose(fp);
+        MessageDialog("Replay error: invalid file format.").error();
+        showMessage("Replay error: invalid format");
+        return;
+    }
+    uint32_t hlen = 0;
+    if(fread(&hlen, 4, 1, fp) != 1 || hlen > 65536) {
+        fclose(fp);
+        MessageDialog("Replay error: corrupt header.").error();
+        showMessage("Replay error: corrupt header");
+        return;
+    }
+    if(hlen > 0) {
+        std::vector<char> hbuf(hlen + 1, 0);
+        if(fread(hbuf.data(), 1, hlen, fp) != hlen) {
+            fclose(fp);
+            MessageDialog("Replay error: truncated header.").error();
+            return;
+        }
+        auto extractJsonStr = [](const char* json, const char* key) -> string {
+            string needle = {"\"", key, "\":\""};
+            const char* p = strstr(json, (const char*)needle);
+            if(!p) return {};
+            p += needle.size();
+            string out;
+            while(*p && *p != '"') {
+                if(*p == '\\' && p[1]) ++p;
+                out.append(*p++);
+            }
+            return out;
+        };
+        if(auto p1 = extractJsonStr(hbuf.data(), "p1")) netplayP1Name = p1;
+        if(auto p2 = extractJsonStr(hbuf.data(), "p2")) netplayP2Name = p2;
+    }
+    uint32_t slen = 0;
+    if(fread(&slen, 4, 1, fp) != 1 || slen == 0 || slen > 8 * 1024 * 1024) {
+        fclose(fp);
+        MessageDialog("Replay error: corrupt initial state.").error();
+        showMessage("Replay error: corrupt state");
+        return;
+    }
+    std::vector<uint8_t> sbuf(slen);
+    if(fread(sbuf.data(), 1, slen, fp) != slen) {
+        fclose(fp);
+        MessageDialog("Replay error: truncated initial state.").error();
+        return;
+    }
+
+    netplay.counter = 0;
+    netplay.disconnected = false;
+    netplay.inputs.reset();
+    netplay.inputs.append(Netplay::Buttons());
+    netplay.inputs.append(Netplay::Buttons());
+    emulator->setRunAhead(false);
+    emulator->connect(0, Netplay::Device::Gamepad);
+    emulator->connect(1, Netplay::Device::Gamepad);
+    netplayApplyDeterministicSettings();
+    emulator->power();
+
+    // Check bsnes serializer header (signature at 0, synchronize flag at offset 536).
+    // Legacy replays recorded with serialize(0) contain raw libco coroutine stacks
+    // from the recording process and crash if unserialized in a new process.
+    // Because replays always begin right after emulator->power() with deterministic
+    // settings, skipping unserialize for legacy (synchronize==0) states starts cleanly
+    // at frame 0 without crashing.
+    const bool hasValidSig = sbuf.size() >= 538
+        && sbuf[0] == 0x42 && sbuf[1] == 0x53 && sbuf[2] == 0x54 && sbuf[3] == 0x31; // "BST1" = 0x31545342
+    const bool isPortableState = hasValidSig && sbuf[536] != 0;
+
+    if(isPortableState) {
+        serializer s(sbuf.data(), sbuf.size());
+        if(!emulator->unserialize(s)) {
+            fclose(fp);
+            MessageDialog("Replay error: ROM or savestate version mismatch.").error();
+            showMessage("Replay error: ROM mismatch");
+            return;
+        }
+    } else if(!hasValidSig) {
+        fclose(fp);
+        MessageDialog("Replay error: invalid initial state header.").error();
+        showMessage("Replay error: invalid state");
+        return;
+    }
+
+    g_replayPlayer.fp = fp;
+    g_replayPlayer.paused = false;
+    g_replayPlayer.finished = false;
+    g_replayPlayer.spacePrev = false;
+    g_replayPlayer.frame = 0;
+    replayActive = true;
+    netplay.config.num_players = 2;
+    netplay.spectating = true;
+    netplay.stats.showPlayersHud = true;
+    program.mute &= ~Program::Mute::Always;
+    netplayMode(Netplay::Running);
+    showMessage(isPortableState
+        ? "Playing Replay (Space=Pause, Esc=Close)"
+        : "Playing Replay [Legacy State] (Space=Pause, Esc=Close)");
+    updateStatus();
+}
+
 auto Program::netplaySpectateStart() -> void {
     SetUnhandledExceptionFilter(spectateCrashFilter);
     std::signal(SIGSEGV, spectateSignalHandler);
@@ -2087,10 +2571,35 @@ auto Program::netplaySpectateStart() -> void {
     program.mute &= ~Program::Mute::Always;
     netplayMode(Netplay::Running);
 
+    // Open local UDP loopback chat bridge so spectators can press T to chat in-game
+    if(netplay.chat.sock != ~uintptr_t(0)) {
+        closesocket((SOCKET)netplay.chat.sock);
+        netplay.chat.sock = ~uintptr_t(0);
+    }
+    {
+        SOCKET cs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if(cs != INVALID_SOCKET) {
+            int opt = 1;
+            setsockopt(cs, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+            u_long nb = 1;
+            ioctlsocket(cs, FIONBIO, &nb);
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(7050);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if(bind(cs, (sockaddr*)&addr, sizeof(addr)) == 0) {
+                netplay.chat.sock = (uintptr_t)cs;
+                netplay.chat.bridgePort = 7051;
+            } else {
+                closesocket(cs);
+            }
+        }
+    }
+
     const uint64 hintStartMs = chrono::millisecond();
     netplay.chat.messages.reset();
-    netplay.chat.messages.append({"HOTKEYS: Alt+Enter=Fullscreen  +/-=Vol", hintStartMs, 20000});
-    netplay.chat.messages.append({"Backspace=Stats  Tab=Players  F2=Detail", hintStartMs, 20000});
+    netplay.chat.messages.append({"HOTKEYS: T=Chat  Alt+Enter=Fullscreen", hintStartMs, 20000});
+    netplay.chat.messages.append({"+/-=Vol  Backspace=Stats  Tab=Players", hintStartMs, 20000});
 
     {
         std::lock_guard<std::mutex> lk(g_spectateReceiver.mtx);

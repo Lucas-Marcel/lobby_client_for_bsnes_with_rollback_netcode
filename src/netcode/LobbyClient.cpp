@@ -143,6 +143,9 @@ void LobbyClient::set_in_match(bool in_match) {
     m_in_match = in_match;
     if (in_match) {
         stop_ping_worker();
+    } else {
+        std::lock_guard<std::mutex> lk(m_ping_mtx);
+        m_stun_confirmed = false;
     }
 }
 
@@ -326,6 +329,10 @@ void LobbyClient::poll(ui::LobbyState& state) {
         }
     }
 
+    if (m_recv_buf.size() > 1024 * 1024) {
+        m_recv_buf.clear();
+    }
+
     size_t nl = 0;
     while ((nl = m_recv_buf.find('\n')) != std::string::npos) {
         std::string line = m_recv_buf.substr(0, nl);
@@ -418,6 +425,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             p.p2p_port       = item.value("p2p_port", 7000);
             p.lan_ip         = item.value("lan_ip", "");
             p.lan_port       = item.value("lan_port", 7000);
+            p.channel        = item.value("channel", "");
             p.status         = parse_status(item.value("status", "AVAILABLE"));
             p.is_self        = (p.name == m_self_name);
             if (!p.is_self && !p.p2p_ip.empty()) {
@@ -431,11 +439,52 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         }
         refresh_player_pings(state);
     } else if (type == "CHAT") {
-        const std::string sender = msg.value("sender", msg.value("from", "SYSTEM"));
-        const std::string text   = msg.value("text", "");
+        const std::string sender  = msg.value("sender", msg.value("from", "SYSTEM"));
+        const std::string text    = msg.value("text", "");
+        const std::string channel = msg.value("channel", "");
         if (!text.empty()) {
-            state.chat_messages.push_back({hhmm_now(), sender, text, sender == "SYSTEM"});
-            state.scroll_chat_to_bottom = true;
+            if (!channel.empty()) {
+                state.channel_chats[channel].push_back({hhmm_now(), sender, text, sender == "SYSTEM"});
+                std::string ch_lc = channel;
+                for (char& c : ch_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                std::string active_lc = state.channel_lobby_game;
+                const size_t dot = active_lc.find_last_of('.');
+                if (dot != std::string::npos) active_lc.resize(dot);
+                const size_t sl = active_lc.find_last_of("\\/");
+                if (sl != std::string::npos) active_lc = active_lc.substr(sl + 1);
+                for (char& c : active_lc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (state.channel_lobby_open && ch_lc == active_lc) {
+                    state.scroll_channel_chat = true;
+                } else {
+                    for (auto& jc : state.joined_channels) {
+                        std::string jlc = jc.stem;
+                        for (char& c : jlc) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (jlc == ch_lc) {
+                            jc.unread_count++;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                state.chat_messages.push_back({hhmm_now(), sender, text, sender == "SYSTEM"});
+                state.scroll_chat_to_bottom = true;
+            }
+        }
+    } else if (type == "CHANNEL_HISTORY" && msg.contains("messages") && msg["messages"].is_array()) {
+        const std::string channel = msg.value("channel", "");
+        if (!channel.empty()) {
+            auto& log = state.channel_chats[channel];
+            if (log.empty()) {
+                for (const auto& m : msg["messages"]) {
+                    const std::string sender = m.value("sender", "Player");
+                    const std::string text   = m.value("text", "");
+                    const std::string ts     = m.value("ts", hhmm_now());
+                    if (!text.empty()) {
+                        log.push_back({ts, sender, text, sender == "SYSTEM"});
+                    }
+                }
+                state.scroll_channel_chat = true;
+            }
         }
     } else if (type == "ROOM_JOINED") {
         state.match_room.active = true;
@@ -580,6 +629,11 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             m.spectators = item.value("spectators", 0);
             state.live_matches.push_back(std::move(m));
         }
+    } else if (type == "SYSTEM") {
+        const std::string text = msg.value("text", "");
+        if (!text.empty() && m_callbacks.on_system_message) {
+            m_callbacks.on_system_message(text);
+        }
     } else if (type == "CHALLENGE_INCOMING") {
         ui::IncomingChallenge inc;
         inc.from_id         = msg.value("from_id", "");
@@ -590,6 +644,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         inc.format          = (inc.format_num == 3) ? "FT3" : "FT2";
         inc.mode            = msg.value("mode", "P2P");
         inc.delay_frames    = msg.value("delay", 0);
+        inc.runahead_frames = std::clamp(msg.value("runahead_frames", 0), 0, std::min(inc.delay_frames, 3));
         inc.rom_hash        = msg.value("rom_hash", "");
         state.incoming_challenge = inc;
         if (m_callbacks.on_incoming_challenge) {
@@ -613,6 +668,7 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
         info.format        = msg.value("format", 2);
         info.emulator      = msg.value("emulator", "mame");
         info.game          = msg.value("game", "");
+        info.rom_hash      = msg.value("rom_hash", "");
         if (m_callbacks.on_match_start) {
             m_callbacks.on_match_start(info);
         }
@@ -638,9 +694,23 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
     }
 }
 
+void LobbyClient::send_channel_join(const std::string& channel) {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "CHANNEL_JOIN"}, {"channel", channel}}).dump());
+}
+
 void LobbyClient::send_chat(const std::string& text) {
     if (!m_connected || text.empty()) return;
     send_json_line(nlohmann::json({{"type", "CHAT"}, {"text", text}}).dump());
+}
+
+void LobbyClient::send_channel_chat(const std::string& channel, const std::string& text) {
+    if (!m_connected || text.empty()) return;
+    nlohmann::json j = {{"type", "CHAT"}, {"text", text}};
+    if (!channel.empty()) {
+        j["channel"] = channel;
+    }
+    send_json_line(j.dump());
 }
 
 void LobbyClient::send_challenge(const ui::ChallengeDraft& draft) {
@@ -754,9 +824,23 @@ void LobbyClient::send_profile_update(const ui::LobbyState& state) {
     }).dump());
 }
 
-void LobbyClient::send_match_chat(const std::string& text) {
+void LobbyClient::send_match_chat(const std::string& text, const std::string& target_p1) {
     if (!m_connected || text.empty()) return;
-    send_json_line(nlohmann::json({{"type", "MATCH_CHAT"}, {"text", text}}).dump());
+    nlohmann::json j = {{"type", "MATCH_CHAT"}, {"text", text}};
+    if (!target_p1.empty()) {
+        j["p1"] = target_p1;
+    }
+    send_json_line(j.dump());
+}
+
+void LobbyClient::send_spectate_join(const std::string& p1_name) {
+    if (!m_connected || p1_name.empty()) return;
+    send_json_line(nlohmann::json({{"type", "SPECTATE_JOIN"}, {"p1", p1_name}}).dump());
+}
+
+void LobbyClient::send_spectate_leave() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "SPECTATE_LEAVE"}}).dump());
 }
 
 void LobbyClient::send_match_finish() {
@@ -925,7 +1009,7 @@ void LobbyClient::ping_worker_loop() {
         const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 
         if (!my_id.empty() && !server_host.empty()) {
-            const int stun_interval = stun_ok ? 15 : 2;
+            const int stun_interval = stun_ok ? 10 : 2;
             if (last_stun.time_since_epoch().count() == 0 ||
                 std::chrono::duration_cast<std::chrono::seconds>(now - last_stun).count() >= stun_interval) {
                 last_stun = now;
@@ -1042,11 +1126,11 @@ void LobbyClient::punch_peer(
         const std::string payload = (mode == "RELAY")
             ? (std::string("RELAY_PUNCH:") + (is_host ? "1" : "2"))
             : std::string("ROLLBACK_PUNCH");
-        const int count = (mode == "RELAY") ? 3 : 5;
+        const int count = (mode == "RELAY") ? 3 : 8;
         for (int i = 0; i < count; ++i) {
             sendto(s, payload.data(), static_cast<int>(payload.size()), 0,
                    reinterpret_cast<const sockaddr*>(&peer_addr), sizeof(peer_addr));
-            if (i + 1 < count) Sleep(15);
+            if (i + 1 < count) Sleep(10);
         }
     }
     closesocket(s);
@@ -1063,7 +1147,22 @@ void LobbyClient::send_json_line(const std::string& json_str) {
 #ifdef _WIN32
     if (!m_connected || m_socket == static_cast<uintptr_t>(INVALID_SOCKET)) return;
     std::string payload = json_str + "\n";
-    send(static_cast<SOCKET>(m_socket), payload.data(), static_cast<int>(payload.size()), 0);
+    const char* ptr = payload.data();
+    int remaining = static_cast<int>(payload.size());
+    int retries = 0;
+    while (remaining > 0) {
+        const int sent = send(static_cast<SOCKET>(m_socket), ptr, remaining, 0);
+        if (sent > 0) {
+            ptr += sent;
+            remaining -= sent;
+            retries = 0;
+        } else if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK && retries < 20) {
+            Sleep(5);
+            ++retries;
+        } else {
+            break;
+        }
+    }
 #else
     (void)json_str;
 #endif

@@ -217,6 +217,13 @@ struct Program : Lock, Emulator::Platform {
   auto netplayDrawSpectators(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto netplayDrawDisconnectModal(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
   auto drawVolumeOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto drawSpeedrunOsd(uint32_t* output, uint pitchBytes, uint width, uint height) -> void;
+  auto writeSpeedrunResult(bool saved) -> void;
+  auto netplayReplayPlayStart() -> void;
+  auto offlineReplayRecordStart() -> void;
+  auto offlineReplayRecordStop() -> void;
+  auto offlineReplayRecordFrame() -> void;
+  auto offlineReplayCaptureInput(uint port, uint button, int16 value) -> void;
   uint64 volumeOsdTimeMs = 0;
 
   //video.cpp
@@ -341,6 +348,22 @@ public:
   string netplayServerHost;
   bool netplaySpectateMode = false;
   string netplayViewerName;
+  bool speedrunMode = false;
+  bool speedrunStarted = false;
+  bool speedrunPaused = false;
+  bool speedrunSaved = false;
+  uint64 speedrunFrames = 0;
+  string speedrunResultPath;
+  bool openInputSettings = false;
+  uint64 netplayStartMs = 0;
+  bool netplayHasAdvanced = false;
+  bool netplayFallbackUsed = false;
+  uint16 netplayLastPort = 0;
+  uint8 netplayLastRollback = 8;
+  uint8 netplayLastDelay = 0;
+  string replayRecordPath;
+  string replayPlayPath;
+  bool replayActive = false;
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;
   bool stressTestEnabled = false;

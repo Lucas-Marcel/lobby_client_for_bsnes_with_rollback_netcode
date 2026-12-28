@@ -237,6 +237,7 @@ auto Program::videoFrame(const uint16* data, uint pitch, uint width, uint height
       }
     }
     drawVolumeOsd((uint32_t*)output, length, filterWidth, filterHeight);
+    drawSpeedrunOsd((uint32_t*)output, length, filterWidth, filterHeight);
     video.release();
     video.output(outputWidth, outputHeight);
   }
@@ -290,6 +291,9 @@ auto Program::inputPoll(uint port, uint device, uint input) -> int16 {
   
   if(netplay.mode != Netplay::Inactive) {
     return netplayGetInput(port, device, input);
+  }
+  if(device == 1) {
+    offlineReplayCaptureInput(port, input, value);
   }
 
   if(movie.mode == Movie::Mode::Recording) {

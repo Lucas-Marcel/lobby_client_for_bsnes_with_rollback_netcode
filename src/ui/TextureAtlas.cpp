@@ -8,8 +8,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -391,6 +393,16 @@ bool TextureAtlas::init(SDL_Renderer* renderer) {
         const auto arr_r = generate_triangle_arrow_icon(24, false);
         icon_arrow_right = create_argb_texture(renderer, arr_r.data(), 24, 24);
     }
+    {
+        snes_banner = load_png(renderer, "assets/icons/snes_banner.png");
+        if (!snes_banner) {
+            snes_banner = load_png(renderer, "../assets/icons/snes_banner.png");
+        }
+        brand_wordmark = load_png(renderer, "assets/icons/super_bbattle_logo.png");
+        if (!brand_wordmark) {
+            brand_wordmark = load_png(renderer, "../assets/icons/super_bbattle_logo.png");
+        }
+    }
 
     {
         const auto av_small = downsample_argb_area(s_status_avail_data, s_status_avail_w, s_status_avail_h, 20, 20);
@@ -442,6 +454,8 @@ void TextureAtlas::shutdown() {
     destroy(icon_spectators);
     destroy(icon_arrow_left);
     destroy(icon_arrow_right);
+    destroy(snes_banner);
+    destroy(brand_wordmark);
     destroy(status_available);
     destroy(status_unavailable);
     destroy(logo_bsnes);
@@ -609,6 +623,257 @@ std::vector<std::string> build_libretro_stem_candidates(const std::string& stem)
     return out;
 }
 
+std::string norm_thumb_key(const std::string& raw) {
+    // Strip (...) and [...] tags and normalize common UTF-8 punctuation / Portuguese "e"
+    std::string cleaned;
+    cleaned.reserve(raw.size());
+    int p_depth = 0;
+    int b_depth = 0;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(raw[i]);
+        // Skip UTF-8 curly apostrophe (E2 80 99) and similar 3-byte punctuation
+        if (c == 0xE2 && i + 2 < raw.size() && static_cast<unsigned char>(raw[i + 1]) == 0x80) {
+            i += 2;
+            continue;
+        }
+        if (c == '(') { ++p_depth; continue; }
+        if (c == ')') { if (p_depth > 0) --p_depth; continue; }
+        if (c == '[') { ++b_depth; continue; }
+        if (c == ']') { if (b_depth > 0) --b_depth; continue; }
+        if (p_depth == 0 && b_depth == 0) {
+            if (std::isalnum(c)) cleaned.push_back(static_cast<char>(std::tolower(c)));
+            else cleaned.push_back(' ');
+        }
+    }
+    // Tokenize, drop articles like "the" and Portuguese "e" so "Joe e Mac 2" == "Joe & Mac 2"
+    std::string out;
+    size_t i = 0;
+    while (i < cleaned.size()) {
+        while (i < cleaned.size() && cleaned[i] == ' ') ++i;
+        size_t j = i;
+        while (j < cleaned.size() && cleaned[j] != ' ') ++j;
+        if (j > i) {
+            const std::string tok = cleaned.substr(i, j - i);
+            if (tok != "the" && tok != "e") {
+                out += tok;
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
+std::string resolve_rom_thumb_alias(const std::string& key) {
+    // Explicit aliases for ROM hacks, Portuguese-renamed ROMs, and alternate JP titles
+    struct Alias { const char* match; const char* target_stem; bool prefix; };
+    static constexpr Alias kAliases[] = {
+        { "gooftroop",           "Goof Troop (USA)",                                         true  },
+        { "ronaldinho",          "International Superstar Soccer Deluxe (USA)",              true  },
+        { "futebolbrasileiro",   "International Superstar Soccer Deluxe (USA)",              true  },
+        { "campeonatobrasileiro","International Superstar Soccer Deluxe (USA)",              true  },
+        { "streetchaves",        "Street Fighter II (USA)",                                  true  },
+        { "superchaveskart",     "Super Mario Kart (USA)",                                   true  },
+        { "spawn",               "Todd McFarlane's Spawn - The Video Game (USA)",            true  },
+        { "secretofthestars",    "Tecmo Secret of the Stars (USA)",                          true  },
+        { "mahoukishirayearth",  "Magic Knight Rayearth (Japan)",                            true  },
+        { "goemon2",             "Ganbare Goemon 2 - Kiteretsu Shougun Magginesu (Japan)",   true  },
+        { "romancingsaga3",      "Romancing Sa-Ga 3 (Japan)",                                true  },
+        { "neugier",             "Neugier - Umi to Kaze no Kodou (Japan)",                   true  },
+        { "adventuresofhoura",   "Hourai Gakuen no Bouken! - Tenkousei Scramble (Japan)",    true  },
+        { "pinocchio",           "Pinocchio (USA)",                                          true  },
+        { "radicaldreamers",     "BS Radical Dreamers - Nusumenai Houseki (Japan)",          true  },
+        { "coolyskunk",          "Cooly Skunk (Japan) (Proto)",                              true  },
+        { "separationanxiety",   "Spider-Man and Venom - Separation Anxiety (USA)",          true  },
+        { "arcadesrevenge",      "Spider-Man - X-Men - Arcade's Revenge (USA)",              true  },
+        { "worldcupfrance98",    "International Superstar Soccer Deluxe (USA)",              true  },
+        { "france98",            "International Superstar Soccer Deluxe (USA)",              true  },
+        { "sonichedegehog",      "Speedy Gonzales - Los Gatos Bandidos (USA)",               true  },
+        { "sonichedgehog",       "Speedy Gonzales - Los Gatos Bandidos (USA)",               true  },
+        { "joemac2",             "Joe & Mac 2 - Lost in the Tropics (USA)",                  true  },
+    };
+    for (const auto& a : kAliases) {
+        const std::string m(a.match);
+        if (a.prefix) {
+            if (key.find(m) != std::string::npos) return a.target_stem;
+        } else {
+            if (key == m) return a.target_stem;
+        }
+    }
+    return {};
+}
+
+int region_priority(const std::string& filename) {
+    if (filename.find("(USA)") != std::string::npos) return 0;
+    if (filename.find("(USA, Europe)") != std::string::npos) return 1;
+    if (filename.find("(World)") != std::string::npos) return 2;
+    if (filename.find("(Europe)") != std::string::npos) return 3;
+    if (filename.find("(Japan, USA)") != std::string::npos) return 4;
+    if (filename.find("(Japan)") != std::string::npos) return 5;
+    if (filename.find("(France)") != std::string::npos) return 6;
+    if (filename.find("(Germany)") != std::string::npos) return 7;
+    return 8;
+}
+
+std::string strip_brand_prefix(const std::string& key) {
+    static constexpr const char* kPrefixes[] = {
+        "disneys", "disney", "snes", "bs"
+    };
+    for (const char* p : kPrefixes) {
+        const size_t pl = std::strlen(p);
+        if (key.size() > pl + 4 && key.compare(0, pl, p) == 0) {
+            return key.substr(pl);
+        }
+    }
+    return key;
+}
+
+struct RemoteThumbIndex {
+    bool fetched = false;
+    std::unordered_map<std::string, std::string> exact; // norm_key -> "Named_Snaps/Exact Name.png"
+    std::vector<std::pair<std::string, std::string>> all; // (norm_key, rel_path)
+};
+
+RemoteThumbIndex& get_remote_thumb_index() {
+    static RemoteThumbIndex idx;
+    return idx;
+}
+
+void ensure_remote_thumb_index_loaded() {
+#ifdef _WIN32
+    auto& idx = get_remote_thumb_index();
+    if (idx.fetched) return;
+    idx.fetched = true;
+
+    HINTERNET hSession = WinHttpOpen(
+        L"RollbackClient/1.0",
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0
+    );
+    if (!hSession) return;
+    WinHttpSetTimeouts(hSession, 10000, 10000, 10000, 20000);
+    HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!hConnect) {
+        WinHttpCloseHandle(hSession);
+        return;
+    }
+
+    auto fetch_json = [&](const wchar_t* path) -> std::string {
+        std::string body;
+        HINTERNET hReq = WinHttpOpenRequest(
+            hConnect, L"GET", path, nullptr,
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+            WINHTTP_FLAG_SECURE
+        );
+        if (!hReq) return body;
+        const wchar_t* hdr = L"Accept: application/vnd.github+json\r\nUser-Agent: RollbackClient/1.0\r\n";
+        if (WinHttpSendRequest(hReq, hdr, static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hReq, nullptr)) {
+            DWORD status = 0;
+            DWORD ssz = sizeof(status);
+            WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &status, &ssz, WINHTTP_NO_HEADER_INDEX);
+            if (status == 200) {
+                DWORD avail = 0;
+                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    const size_t old_sz = body.size();
+                    body.resize(old_sz + avail);
+                    DWORD read_bytes = 0;
+                    if (!WinHttpReadData(hReq, body.data() + old_sz, avail, &read_bytes)) break;
+                    body.resize(old_sz + read_bytes);
+                }
+            }
+        }
+        WinHttpCloseHandle(hReq);
+        return body;
+    };
+
+    const std::string body = fetch_json(
+        L"/repos/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/git/trees/master?recursive=1");
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    if (body.empty()) return;
+
+    // Index Named_Snaps (prio bonus 0), Named_Titles (bonus 20), Named_Boxarts (bonus 40)
+    std::unordered_map<std::string, int> best_score;
+    static constexpr struct { const char* needle; int prefix_len; int cat_bonus; } kCats[] = {
+        { "\"path\":\"Named_Snaps/",   12, 0  },
+        { "\"path\":\"Named_Titles/",  13, 20 },
+        { "\"path\":\"Named_Boxarts/", 14, 40 },
+    };
+    for (const auto& cat : kCats) {
+        const std::string needle = cat.needle;
+        size_t pos = 0;
+        while ((pos = body.find(needle, pos)) != std::string::npos) {
+            const size_t start = pos + 8; // skip "path":"
+            const size_t end = body.find('"', start);
+            if (end == std::string::npos) break;
+            pos = end + 1;
+            const std::string rel = body.substr(start, end - start);
+            if (rel.size() < static_cast<size_t>(cat.prefix_len + 5) || rel.substr(rel.size() - 4) != ".png") continue;
+            const std::string fname = rel.substr(static_cast<size_t>(cat.prefix_len));
+            const std::string key = norm_thumb_key(fname.substr(0, fname.size() - 4));
+            if (key.empty()) continue;
+            const int score = cat.cat_bonus + region_priority(fname);
+            auto it = best_score.find(key);
+            if (it == best_score.end() || score < it->second) {
+                best_score[key] = score;
+                idx.exact[key] = rel;
+            }
+            if (cat.cat_bonus == 0) {
+                idx.all.emplace_back(key, rel);
+            }
+        }
+    }
+#endif
+}
+
+std::string lookup_remote_thumb_path(const std::string& rom_stem) {
+    ensure_remote_thumb_index_loaded();
+    const auto& idx = get_remote_thumb_index();
+    const std::string key = norm_thumb_key(rom_stem);
+    if (key.empty()) return {};
+    auto it = idx.exact.find(key);
+    if (it != idx.exact.end()) return it->second;
+
+    // Try stripping common brand prefixes (e.g. "Disney's Pinocchio" -> "Pinocchio", "BS Legend of Zelda" -> "Legend of Zelda")
+    const std::string no_brand = strip_brand_prefix(key);
+    if (no_brand != key) {
+        auto bit = idx.exact.find(no_brand);
+        if (bit != idx.exact.end()) return bit->second;
+    }
+
+    // Prefix match handles truncated ROM filenames across ALL regions (USA, Europe, Japan, France...)
+    auto try_prefix = [&](const std::string& q) -> std::string {
+        if (q.size() < 7) return {};
+        std::string best_path;
+        int best_prio = 999;
+        size_t best_len = SIZE_MAX;
+        for (const auto& [k, rel] : idx.all) {
+            bool match = (k.size() >= q.size() && k.compare(0, q.size(), q) == 0);
+            if (!match && q.size() >= 12 && k.size() >= 10 && q.compare(0, k.size(), k) == 0) {
+                match = true;
+            }
+            if (match) {
+                const int p = region_priority(rel);
+                if (p < best_prio || (p == best_prio && k.size() < best_len)) {
+                    best_prio = p;
+                    best_len = k.size();
+                    best_path = rel;
+                }
+            }
+        }
+        return best_path;
+    };
+
+    if (auto p = try_prefix(key); !p.empty()) return p;
+    if (no_brand != key) {
+        if (auto p = try_prefix(no_brand); !p.empty()) return p;
+    }
+    return {};
+}
+
 bool download_libretro_png(const std::string& rom_stem, const std::filesystem::path& out_path) {
 #ifdef _WIN32
     HINTERNET hSession = WinHttpOpen(
@@ -626,38 +891,28 @@ bool download_libretro_png(const std::string& rom_stem, const std::filesystem::p
         return false;
     }
 
-    const auto stem_candidates = build_libretro_stem_candidates(rom_stem);
-    static constexpr const char* kCategories[] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
-    bool ok = false;
-
-    for (const auto& candidate : stem_candidates) {
-        const std::string encoded_name = url_encode_utf8(sanitize_libretro_name(candidate)) + ".png";
-        for (const char* cat : kCategories) {
-            const std::string path_utf8 =
-                std::string("/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/") +
-                cat + "/" + encoded_name;
-            const std::wstring wpath(path_utf8.begin(), path_utf8.end());
-
-            HINTERNET hReq = WinHttpOpenRequest(
-                hConnect, L"GET", wpath.c_str(), nullptr,
-                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE
-            );
-            if (!hReq) continue;
-
+    auto fetch_rel = [&](const std::string& rel_cat_and_file) -> bool {
+        const auto slash = rel_cat_and_file.find('/');
+        if (slash == std::string::npos) return false;
+        const std::string cat = rel_cat_and_file.substr(0, slash);
+        const std::string fname = rel_cat_and_file.substr(slash + 1);
+        const std::string path_utf8 =
+            "/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/" +
+            cat + "/" + url_encode_utf8(fname);
+        const std::wstring wpath(path_utf8.begin(), path_utf8.end());
+        HINTERNET hReq = WinHttpOpenRequest(
+            hConnect, L"GET", wpath.c_str(), nullptr,
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+            WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE
+        );
+        if (!hReq) return false;
+        bool got = false;
         if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
             WinHttpReceiveResponse(hReq, nullptr)) {
             DWORD status = 0;
             DWORD status_sz = sizeof(status);
-            WinHttpQueryHeaders(
-                hReq,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                WINHTTP_HEADER_NAME_BY_INDEX,
-                &status,
-                &status_sz,
-                WINHTTP_NO_HEADER_INDEX
-            );
-
+            WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_sz, WINHTTP_NO_HEADER_INDEX);
             if (status == 200) {
                 std::vector<char> body;
                 DWORD avail = 0;
@@ -679,15 +934,55 @@ bool download_libretro_png(const std::string& rom_stem, const std::filesystem::p
                         ofs.write(body.data(), static_cast<std::streamsize>(body.size()));
                         ofs.close();
                         std::filesystem::rename(tmp, out_path, ec);
-                        ok = !ec;
+                        got = !ec;
                     }
                 }
             }
         }
-            WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hReq);
+        return got;
+    };
+
+    bool ok = false;
+    // 0. Check explicit alias for hacks / Portuguese-renamed ROMs / alternate JP titles
+    const std::string alias_stem = resolve_rom_thumb_alias(norm_thumb_key(rom_stem));
+    if (!alias_stem.empty()) {
+        const std::string alias_rel = lookup_remote_thumb_path(alias_stem);
+        if (!alias_rel.empty()) {
+            ok = fetch_rel(alias_rel);
+        }
+        if (!ok) {
+            static constexpr const char* kCategories[] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
+            for (const char* cat : kCategories) {
+                if (fetch_rel(std::string(cat) + "/" + sanitize_libretro_name(alias_stem) + ".png")) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+    }
+    // 1. Exact/fuzzy match against the official Libretro SNES file tree (single fast API fetch!)
+    if (!ok) {
+        const std::string indexed_rel = lookup_remote_thumb_path(rom_stem);
+        if (!indexed_rel.empty()) {
+            ok = fetch_rel(indexed_rel);
+        }
+    }
+
+    // 2. Fallback to direct candidate guesses if the tree index didn't match or API was unreachable
+    if (!ok) {
+        const auto stem_candidates = build_libretro_stem_candidates(rom_stem);
+        static constexpr const char* kCategories[] = { "Named_Snaps", "Named_Titles", "Named_Boxarts" };
+        for (const auto& candidate : stem_candidates) {
+            const std::string fname = sanitize_libretro_name(candidate) + ".png";
+            for (const char* cat : kCategories) {
+                if (fetch_rel(std::string(cat) + "/" + fname)) {
+                    ok = true;
+                    break;
+                }
+            }
             if (ok) break;
         }
-        if (ok) break;
     }
 
     WinHttpCloseHandle(hConnect);
@@ -771,6 +1066,59 @@ SDL_Texture* TextureAtlas::thumbnail(const std::string& rom_stem) const {
     if (tex) {
         m_thumbnails.emplace(rom_stem, tex);
         return tex;
+    }
+
+    // Normalized local cache lookup (matches case-insensitively, ignores punctuation & "The")
+    {
+        static bool local_indexed = false;
+        static std::unordered_map<std::string, std::string> local_map;
+        if (!local_indexed) {
+            local_indexed = true;
+            std::error_code ec;
+            for (const char* dir_str : {"assets/thumbnails/bsnes", "../assets/thumbnails/bsnes"}) {
+                if (!std::filesystem::exists(dir_str, ec)) continue;
+                for (const auto& entry : std::filesystem::directory_iterator(dir_str, ec)) {
+                    if (!entry.is_regular_file(ec)) continue;
+                    if (entry.path().extension() != ".png") continue;
+                    const std::string k = norm_thumb_key(entry.path().stem().string());
+                    if (!k.empty() && local_map.find(k) == local_map.end()) {
+                        local_map[k] = entry.path().string();
+                    }
+                }
+            }
+        }
+        const std::string nk = norm_thumb_key(rom_stem);
+        auto try_local_key = [&](const std::string& k_query) -> SDL_Texture* {
+            if (k_query.empty()) return nullptr;
+            auto lit = local_map.find(k_query);
+            if (lit == local_map.end() && k_query.size() >= 10) {
+                for (const auto& [k, path] : local_map) {
+                    if (k.size() >= k_query.size() && k.compare(0, k_query.size(), k_query) == 0) {
+                        lit = local_map.find(k);
+                        break;
+                    }
+                }
+            }
+            if (lit != local_map.end()) {
+                return const_cast<TextureAtlas*>(this)->load_png(m_renderer, lit->second.c_str());
+            }
+            return nullptr;
+        };
+        const std::string alias_stem = resolve_rom_thumb_alias(nk);
+        if (!alias_stem.empty()) {
+            const std::string ap1 = "assets/thumbnails/bsnes/" + alias_stem + ".png";
+            const std::string ap2 = "../assets/thumbnails/bsnes/" + alias_stem + ".png";
+            tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, ap1.c_str());
+            if (!tex) tex = const_cast<TextureAtlas*>(this)->load_png(m_renderer, ap2.c_str());
+            if (!tex) tex = try_local_key(norm_thumb_key(alias_stem));
+        }
+        if (!tex) {
+            tex = try_local_key(nk);
+        }
+        if (tex) {
+            m_thumbnails.emplace(rom_stem, tex);
+            return tex;
+        }
     }
 
     // Cache negative lookup so we don't re-probe disk every frame;

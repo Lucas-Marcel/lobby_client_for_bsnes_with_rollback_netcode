@@ -202,21 +202,22 @@ void render_speedrun_view(
     {
         ImGui::TextColored(theme.accent, "%s", tr(lang, "SPEEDRUN TIMER", "CRONÔMETRO", "CRONÓMETRO"));
         ImGui::SameLine();
-        ImGui::TextColored(theme.muted, "%s", tr(lang, "(Local MVP)", "(Local MVP)", "(Local MVP)"));
+        ImGui::TextColored(theme.muted, "%s", tr(lang, "(In-Emu + Online)", "(Emulador + Online)", "(Emulador + Online)"));
         ImGui::Separator();
         ImGui::Spacing();
 
         // Active ROM info + quick launch
         const float inner_w = ImGui::GetContentRegionAvail().x;
+        const float line_h = ImGui::GetTextLineHeight();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 g0 = ImGui::GetCursorScreenPos();
-        const float gh = std::round(48.0f * ui_scale);
+        const float gh = std::max(std::round(54.0f * ui_scale), std::round(line_h * 2.0f + 18.0f));
         dl->AddRectFilled(g0, ImVec2(g0.x + inner_w, g0.y + gh), to_imu32(theme.card_bg), 7.0f);
         dl->AddRect(g0, ImVec2(g0.x + inner_w, g0.y + gh), to_imu32(theme.border), 7.0f);
 
-        const float th_h = gh - 10.0f;
+        const float th_h = gh - 12.0f;
         const float th_w = std::round(th_h * (4.0f / 3.0f));
-        const ImVec2 th0(g0.x + 6.0f, g0.y + 5.0f);
+        const ImVec2 th0(g0.x + 6.0f, g0.y + 6.0f);
         const ImVec2 th1(th0.x + th_w, th0.y + th_h);
         if (has_selected_rom) {
             if (SDL_Texture* tex = atlas.thumbnail(active_game_stem)) {
@@ -232,9 +233,9 @@ void render_speedrun_view(
 
         const float tx = th1.x + 8.0f;
         dl->PushClipRect(ImVec2(tx, g0.y + 4.0f), ImVec2(g0.x + inner_w - 6.0f, g0.y + gh - 4.0f), true);
-        dl->AddText(ImVec2(tx, g0.y + 6.0f), to_imu32(theme.muted),
+        dl->AddText(ImVec2(tx, g0.y + 7.0f), to_imu32(theme.muted),
             tr(lang, "SELECTED GAME", "JOGO SELECIONADO", "JUEGO SELECCIONADO"));
-        dl->AddText(ImVec2(tx, g0.y + 23.0f),
+        dl->AddText(ImVec2(tx, g0.y + 9.0f + line_h),
             has_selected_rom ? to_imu32(theme.text) : to_imu32(theme.muted),
             has_selected_rom ? active_game_stem.c_str() : tr(lang, "Pick a ROM above", "Escolha uma ROM acima", "Elige una ROM arriba"));
         dl->PopClipRect();
@@ -250,7 +251,7 @@ void render_speedrun_view(
                 theme,
                 !has_selected_rom)) {
             if (callbacks.on_launch_rom_offline) {
-                callbacks.on_launch_rom_offline(selected_rom_path, selected_rom_title);
+                callbacks.on_launch_rom_offline(selected_rom_path, selected_rom_title, state.speedrun_auto_start);
             }
         }
 
@@ -261,14 +262,15 @@ void render_speedrun_view(
                "Auto-iniciar al abrir la ROM"),
             &state.speedrun_auto_start
         );
-        ImGui::TextColored(
-            theme.muted,
+        ImGui::PushStyleColor(ImGuiCol_Text, theme.muted);
+        ImGui::TextWrapped(
             "%s",
             tr(lang,
-               "F9 Split | F10 Pause | F11 Save",
-               "F9 Parcial | F10 Pausar | F11 Salvar",
-               "F9 Parcial | F10 Pausar | F11 Guardar")
+               "In-emu timer (Frame 1): F8 Reset | F10 Pause | F11 Save",
+               "Timer no emulador (Frame 1): F8 Zerar | F10 Pausar | F11 Salvar",
+               "Timer en emulador (Frame 1): F8 Reiniciar | F10 Pausar | F11 Guardar")
         );
+        ImGui::PopStyleColor();
 
         ImGui::Spacing();
 
@@ -569,9 +571,9 @@ void render_speedrun_view(
             if (ImGui::BeginTable("##SpeedrunTable", col_count, tbl_flags, ImVec2(0.0f, ImGui::GetContentRegionAvail().y))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 34.0f * ui_scale);
-                ImGui::TableSetupColumn(tr(lang, "Runner", "Jogador", "Jugador"), ImGuiTableColumnFlags_WidthStretch, 1.15f);
-                ImGui::TableSetupColumn(tr(lang, "Game", "Jogo", "Juego"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
-                ImGui::TableSetupColumn(tr(lang, "Cat.", "Cat.", "Cat."), ImGuiTableColumnFlags_WidthFixed, 76.0f * ui_scale);
+                ImGui::TableSetupColumn(tr(lang, "Runner", "Jogador", "Jugador"), ImGuiTableColumnFlags_WidthStretch, 1.35f);
+                ImGui::TableSetupColumn(tr(lang, "Game", "Jogo", "Juego"), ImGuiTableColumnFlags_WidthStretch, 1.45f);
+                ImGui::TableSetupColumn(tr(lang, "Cat.", "Cat.", "Cat."), ImGuiTableColumnFlags_WidthFixed, 78.0f * ui_scale);
                 ImGui::TableSetupColumn(tr(lang, "Time", "Tempo", "Tiempo"), ImGuiTableColumnFlags_WidthFixed, 108.0f * ui_scale);
                 if (!is_global) {
                     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 30.0f * ui_scale);
@@ -666,15 +668,18 @@ void render_speedrun_view(
         // Compact KPI strip
         const float kpi_gap = 6.0f;
         const float kpi_w = (ImGui::GetContentRegionAvail().x - kpi_gap) * 0.5f;
+        const float pb_line_h = ImGui::GetTextLineHeight();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float kpi_h = std::round(44.0f * ui_scale);
+        const float kpi_h = std::max(std::round(50.0f * ui_scale), std::round(pb_line_h * 2.0f + 16.0f));
 
         auto draw_kpi = [&](const char* label, const std::string& value, const ImVec4& col) {
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
             dl->AddRectFilled(p0, ImVec2(p0.x + kpi_w, p0.y + kpi_h), to_imu32(theme.card_bg), 6.0f);
             dl->AddRect(p0, ImVec2(p0.x + kpi_w, p0.y + kpi_h), to_imu32(theme.border), 6.0f);
-            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 5.0f), to_imu32(theme.muted), label);
-            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 22.0f), to_imu32(col), value.c_str());
+            dl->PushClipRect(ImVec2(p0.x + 6.0f, p0.y + 4.0f), ImVec2(p0.x + kpi_w - 6.0f, p0.y + kpi_h - 4.0f), true);
+            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 6.0f), to_imu32(theme.muted), label);
+            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 8.0f + pb_line_h), to_imu32(col), value.c_str());
+            dl->PopClipRect();
             ImGui::Dummy(ImVec2(kpi_w, kpi_h));
         };
 
@@ -694,7 +699,7 @@ void render_speedrun_view(
         } else {
             for (const auto& [key, entry] : best_by_key) {
                 const float card_w = ImGui::GetContentRegionAvail().x;
-                const float card_h = std::round(50.0f * ui_scale);
+                const float card_h = std::max(std::round(56.0f * ui_scale), std::round(pb_line_h * 2.0f + 18.0f));
                 ImGui::PushID((key.first + "|" + key.second).c_str());
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
                 const bool clicked = ImGui::InvisibleButton("##PBCard", ImVec2(card_w, card_h));
@@ -731,10 +736,12 @@ void render_speedrun_view(
                 pdl->AddText(ImVec2(p0.x + card_w - tts.x - 8.0f, p0.y + 6.0f), to_imu32(theme.green), tstr.c_str());
 
                 pdl->PushClipRect(ImVec2(tx, p0.y + 4.0f), ImVec2(std::max(tx + 10.0f, p0.x + card_w - tts.x - 14.0f), p0.y + card_h - 4.0f), true);
-                pdl->AddText(ImVec2(tx, p0.y + 6.0f), to_imu32(theme.text), entry->game.c_str());
+                pdl->AddText(ImVec2(tx, p0.y + 7.0f), to_imu32(theme.text), entry->game.c_str());
                 pdl->PopClipRect();
 
-                pdl->AddText(ImVec2(tx, p0.y + 26.0f), to_imu32(theme.sub), entry->category.c_str());
+                pdl->PushClipRect(ImVec2(tx, p0.y + 4.0f), ImVec2(std::max(tx + 10.0f, p0.x + card_w - 8.0f), p0.y + card_h - 4.0f), true);
+                pdl->AddText(ImVec2(tx, p0.y + 9.0f + pb_line_h), to_imu32(theme.sub), entry->category.c_str());
+                pdl->PopClipRect();
 
                 if (clicked) {
                     std::snprintf(state.speedrun_game_filter, sizeof(state.speedrun_game_filter), "%s", entry->game.c_str());

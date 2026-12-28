@@ -28,6 +28,7 @@ logger = logging.getLogger("RollbackLobby")
 
 LOBBY_PORT = int(os.environ.get("LOBBY_PORT", "7078"))
 UDP_PORT = int(os.environ.get("UDP_PORT", "7005"))
+VOICE_PORT = int(os.environ.get("VOICE_PORT", "7006"))
 PUBLIC_IP_OVERRIDE = os.environ.get("RELAY_IP", "").strip()
 
 SA_COUNTRIES = {"BR", "AR", "CL", "UY", "PY", "BO", "PE", "EC", "CO", "VE"}
@@ -68,6 +69,7 @@ class ClientSession:
 
         self.name = "Player"
         self.room = "rollback-main"
+        self.channel = ""
         self.status = "AVAILABLE"
         self.country = ""
         self.avatar = 0
@@ -91,6 +93,7 @@ class ClientSession:
         self.room_delay = 0
         self.room_mode = "P2P"
         self.koth_room_id = ""
+        self.spectating_p1 = ""
 
         self.is_relay_node = False
 
@@ -229,6 +232,7 @@ class RollbackLobbyServer:
         self.relays: Dict[str, dict] = {}
         self.live_streams: Dict[str, dict] = {}
         self.koth_rooms: Dict[str, dict] = {}
+        self.channel_history: Dict[str, List[dict]] = {}
         self.speedruns_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speedruns.json")
         self.speedruns: List[dict] = self._load_speedruns()
         self.active_matches: List[dict] = []
@@ -290,6 +294,14 @@ class RollbackLobbyServer:
                 ctypes.POINTER(ctypes.c_int),
             ]
             lib.relay_pop_stun_event.restype = ctypes.c_int
+            if hasattr(lib, "relay_pop_stun_event_ex"):
+                lib.relay_pop_stun_event_ex.argtypes = [
+                    ctypes.c_char_p, ctypes.c_int,
+                    ctypes.c_char_p, ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_int),
+                    ctypes.POINTER(ctypes.c_int),
+                ]
+                lib.relay_pop_stun_event_ex.restype = ctypes.c_int
             if lib.relay_start(UDP_PORT) == 0:
                 self._fast_relay = lib
                 logger.info(f"C epoll fast-relay active on UDP 0.0.0.0:{UDP_PORT} (relay_fast.so)")
@@ -334,6 +346,7 @@ class RollbackLobbyServer:
                     "p2p_port": s.stun_port or 7000,
                     "lan_ip": s.lan_ip or s.ip,
                     "lan_port": s.lan_port if s.lan_port > 0 else 7000,
+                    "channel": s.channel,
                 })
         await self.broadcast_room(room, {"type": "PLAYERS", "players": players})
 
@@ -629,6 +642,30 @@ class RollbackLobbyServer:
             join_target_ip = host_sess.stun_ip or host_sess.ip
             join_remote_port = host_sess.stun_port or 7000
             active_mode = "P2P"
+            # Pre-register a standby relay slot so both peers can transparently
+            # fall back to the C epoll relay (UDP 7005) if direct P2P is blocked by NAT/CGNAT.
+            standby_match = {
+                "p1_id": host_sess.client_id,
+                "p1_name": host_sess.name,
+                "p1_ip": p1_pub,
+                "p1_stun_addr": (host_sess.stun_ip, host_sess.stun_port) if host_sess.stun_ip else None,
+                "p2_id": join_sess.client_id,
+                "p2_name": join_sess.name,
+                "p2_ip": p2_pub,
+                "p2_stun_addr": (join_sess.stun_ip, join_sess.stun_port) if join_sess.stun_ip else None,
+                "p1_addr": None,
+                "p2_addr": None,
+                "last_activity": time.time(),
+            }
+            self._next_match_id += 1
+            standby_match["fast_id"] = self._next_match_id
+            if self._fast_relay:
+                self._fast_relay.relay_add_1v1(
+                    standby_match["fast_id"],
+                    p1_pub.encode("utf-8"),
+                    p2_pub.encode("utf-8"),
+                )
+            self.active_matches.append(standby_match)
         else:
             if same_pub and host_sess.lan_ip == join_sess.lan_ip:
                 host_local_port = 7000
@@ -783,7 +820,7 @@ class RollbackLobbyServer:
             await session.send(self._speedrun_board_payload())
 
         elif mtype == "STATUS":
-            if not (session.hosting_game or session.room_partner_id):
+            if not (session.hosting_game or session.room_partner_id or session.status == "PLAYING"):
                 session.status = str(msg.get("status", "AVAILABLE"))
             await self.broadcast_player_list(session.room)
 
@@ -798,17 +835,36 @@ class RollbackLobbyServer:
                 session.name = unique_name
                 if unique_name != new_name:
                     await session.send({"type": "NAME_ASSIGNED", "name": unique_name})
-            if "status" in msg and not (session.hosting_game or session.room_partner_id):
+            if "status" in msg and not (session.hosting_game or session.room_partner_id or session.status == "PLAYING"):
                 session.status = str(msg.get("status", "AVAILABLE"))
             if "avatar" in msg:
                 session.avatar = int(msg.get("avatar", 0))
             await self.broadcast_player_list(session.room)
             await self.broadcast_open_hosts(session.room)
+            await self.broadcast_live_matches(session.room)
+            await self.broadcast_koth_rooms(session.room)
+
+        elif mtype == "CHANNEL_JOIN":
+            ch = str(msg.get("channel", "")).strip()[:128]
+            session.channel = ch
+            if ch:
+                hist = self.channel_history.get(ch.lower(), [])
+                if hist:
+                    await session.send({"type": "CHANNEL_HISTORY", "channel": ch, "messages": hist})
+            await self.broadcast_player_list(session.room)
 
         elif mtype == "CHAT":
             text = str(msg.get("text", "")).strip()
+            channel = str(msg.get("channel", "")).strip()[:128]
             if text:
-                await self.broadcast_room(session.room, {"type": "CHAT", "sender": session.name, "text": text})
+                payload = {"type": "CHAT", "sender": session.name, "text": text}
+                if channel:
+                    payload["channel"] = channel
+                    hist = self.channel_history.setdefault(channel.lower(), [])
+                    hist.append({"sender": session.name, "text": text, "ts": time.strftime("%H:%M")})
+                    if len(hist) > 50:
+                        del hist[:-50]
+                await self.broadcast_room(session.room, payload)
 
         elif mtype == "CHALLENGE_REQ":
             target = self.clients.get(str(msg.get("target_id", "")))
@@ -956,6 +1012,9 @@ class RollbackLobbyServer:
             await self.leave_match_room(session, "left the match room.")
 
         elif mtype == "ROOM_START":
+            if session.client_id != session.room_host_id:
+                await session.send({"type": "CHAT", "sender": "SYSTEM", "text": "Only the room host can start the match."})
+                return
             guest = self.clients.get(session.room_partner_id)
             if guest:
                 delay_val = session.room_delay
@@ -974,13 +1033,56 @@ class RollbackLobbyServer:
                     session.room_mode,
                 )
 
+        elif mtype == "SPECTATE_JOIN":
+            session.spectating_p1 = str(msg.get("p1", "")).strip()
+
+        elif mtype == "SPECTATE_LEAVE":
+            session.spectating_p1 = ""
+
         elif mtype == "MATCH_CHAT":
             text = str(msg.get("text", "")).strip()
             if text:
-                payload = {"type": "MATCH_CHAT", "sender": session.name, "text": text}
-                await session.send(payload)
-                if session.opponent_id and session.opponent_id in self.clients:
-                    await self.clients[session.opponent_id].send(payload)
+                target_p1 = str(msg.get("p1", "")).strip() or session.spectating_p1
+                if target_p1 and not session.opponent_id:
+                    p1_lc = target_p1.lower()
+                    p1_sess = None
+                    for c in self.clients.values():
+                        if not c.is_relay_node and c.name.lower() == p1_lc:
+                            p1_sess = c
+                            break
+                    payload = {"type": "MATCH_CHAT", "sender": f"[SPEC] {session.name}", "text": text}
+                    recipients = set()
+                    if p1_sess:
+                        recipients.add(p1_sess.client_id)
+                        if p1_sess.opponent_id and p1_sess.opponent_id in self.clients:
+                            recipients.add(p1_sess.opponent_id)
+                    for c in self.clients.values():
+                        if not c.is_relay_node and c.spectating_p1.lower() == p1_lc:
+                            recipients.add(c.client_id)
+                    recipients.add(session.client_id)
+                    for rid in recipients:
+                        rs = self.clients.get(rid)
+                        if rs:
+                            await rs.send(payload)
+                else:
+                    payload = {"type": "MATCH_CHAT", "sender": session.name, "text": text}
+                    p1_name = session.name if session.is_match_p1 else ""
+                    if not p1_name and session.opponent_id and session.opponent_id in self.clients:
+                        opp = self.clients[session.opponent_id]
+                        if opp.is_match_p1:
+                            p1_name = opp.name
+                    recipients = {session.client_id}
+                    if session.opponent_id and session.opponent_id in self.clients:
+                        recipients.add(session.opponent_id)
+                    if p1_name and text != "__BSNES_APP_CLOSED__":
+                        p1_lc = p1_name.lower()
+                        for c in self.clients.values():
+                            if not c.is_relay_node and c.spectating_p1.lower() == p1_lc:
+                                recipients.add(c.client_id)
+                    for rid in recipients:
+                        rs = self.clients.get(rid)
+                        if rs:
+                            await rs.send(payload)
 
         elif mtype == "MATCH_FINISH":
             session.status = "AVAILABLE"
@@ -1049,13 +1151,13 @@ class RollbackLobbyServer:
             kid = str(msg.get("room_id", "")).strip()
             kr = self.koth_rooms.get(kid)
             if not kr:
-                await session.send({"type": "SYSTEM", "text": "KOTH room no longer exists."})
+                await session.send({"type": "CHAT", "sender": "SYSTEM", "text": "KOTH room no longer exists."})
                 return
             if session.koth_room_id == kid:
                 await self.broadcast_koth_state(kr)
                 return
             if len(kr["queue"]) >= kr["max_players"]:
-                await session.send({"type": "SYSTEM", "text": "KOTH room is full."})
+                await session.send({"type": "CHAT", "sender": "SYSTEM", "text": "KOTH room is full."})
                 return
             if session.koth_room_id:
                 await self.leave_koth_room(session, "joined another KOTH room.")
@@ -1195,7 +1297,10 @@ class RollbackLobbyServer:
                     existing["notes"] = notes
                     changed = True
                 if changed:
-                    self._save_speedruns()
+                    if len(self.speedruns) > 500:
+                        self.speedruns.sort(key=lambda r: int(r.get("time_ms", 0)))
+                        self.speedruns = self.speedruns[:500]
+                    await asyncio.to_thread(self._save_speedruns)
                     await self.broadcast_speedrun_board(session.room)
             return
 
@@ -1239,13 +1344,17 @@ class RollbackLobbyServer:
             await writer.drain()
 
         if method == "POST" and path == "/api/spectate/state":
-            clen = int(headers.get("content-length", "0") or "0")
+            try:
+                clen = int(headers.get("content-length", "0") or "0")
+                frame = int(qparams.get("frame", ["0"])[0])
+            except ValueError:
+                await send_http("400 Bad Request", "text/plain", b"Invalid numeric parameter")
+                return False
             if clen <= 0 or clen > 2097152:
                 await send_http("400 Bad Request", "text/plain", b"Invalid size")
                 return False
             body = await asyncio.wait_for(reader.readexactly(clen), timeout=10.0)
             p1 = qparams.get("p1", [""])[0].strip().lower()
-            frame = int(qparams.get("frame", ["0"])[0])
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return keep_alive
@@ -1267,7 +1376,11 @@ class RollbackLobbyServer:
             return keep_alive
 
         if method == "POST" and path == "/api/spectate/inputs":
-            clen = int(headers.get("content-length", "0") or "0")
+            try:
+                clen = int(headers.get("content-length", "0") or "0")
+            except ValueError:
+                await send_http("400 Bad Request", "text/plain", b"Invalid Content-Length")
+                return False
             if clen < 0 or clen > 65536 or (clen % 8) != 0:
                 await send_http("400 Bad Request", "text/plain", b"Invalid size")
                 return False
@@ -1324,10 +1437,10 @@ class RollbackLobbyServer:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return keep_alive
             now_ts = time.time()
-            st = self.live_streams.setdefault(p1, {
-                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
-                "inputs": [], "want_state": True, "last_update": 0.0, "spectators": {}
-            })
+            st = self.live_streams.get(p1)
+            if not st:
+                await send_http("404 Not Found", "text/plain", b"Stream not found")
+                return keep_alive
             specs = st["spectators"]
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
@@ -1347,15 +1460,19 @@ class RollbackLobbyServer:
         if method == "GET" and path == "/api/spectate/inputs":
             p1 = qparams.get("p1", [""])[0].strip().lower()
             viewer = qparams.get("viewer", ["anon"])[0].strip()[:32] or "anon"
-            since = int(qparams.get("since", ["-1"])[0])
+            try:
+                since = int(qparams.get("since", ["-1"])[0])
+            except ValueError:
+                await send_http("400 Bad Request", "text/plain", b"Invalid since parameter")
+                return keep_alive
             if not p1:
                 await send_http("400 Bad Request", "text/plain", b"Missing p1")
                 return keep_alive
             now_ts = time.time()
-            st = self.live_streams.setdefault(p1, {
-                "state_frame": 0, "state_blob": b"", "state_ts": 0.0,
-                "inputs": [], "want_state": True, "last_update": 0.0, "spectators": {}
-            })
+            st = self.live_streams.get(p1)
+            if not st:
+                await send_http("404 Not Found", "text/plain", b"Stream not found")
+                return keep_alive
             specs = st["spectators"]
             specs[viewer] = now_ts
             for k in [k for k, ts in specs.items() if (now_ts - ts) > 8.0]:
@@ -1375,7 +1492,8 @@ class RollbackLobbyServer:
         if path == "/api/version":
             if os.path.isfile(manifest_path):
                 with open(manifest_path, "rb") as f:
-                    await send_http("200 OK", "application/json", f.read())
+                    raw_manifest = f.read().lstrip(b"\xef\xbb\xbf")
+                    await send_http("200 OK", "application/json", raw_manifest)
                 return
             ver_file = os.path.join(updates_dir, "version.txt")
             sha_file = os.path.join(updates_dir, "exe_sha256.txt")
@@ -1407,7 +1525,7 @@ class RollbackLobbyServer:
                             h.update(chunk)
                     sha_hex = h.hexdigest()
                 pkg_size = os.path.getsize(pkg) if os.path.isfile(pkg) else 1048576
-                is_inst = ("setup" in url.lower()) or bool(setups)
+                is_inst = ("setup" in url.lower()) or ("bbattle.exe" in url.lower()) or bool(setups)
                 payload = json.dumps({
                     "version": ver,
                     "exe_sha256": sha_hex,
@@ -1427,11 +1545,25 @@ class RollbackLobbyServer:
             )
             pkg = setups[-1] if setups else os.path.join(updates_dir, "rollback_client.exe")
             if os.path.isfile(pkg):
+                pkg_size = os.path.getsize(pkg)
+                hdr = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/octet-stream\r\n"
+                    f"Content-Length: {pkg_size}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("utf-8")
+                writer.write(hdr)
+                await writer.drain()
                 with open(pkg, "rb") as f:
-                    await send_http("200 OK", "application/octet-stream", f.read())
-                return
+                    while True:
+                        chunk = await asyncio.to_thread(f.read, 65536)
+                        if not chunk:
+                            break
+                        writer.write(chunk)
+                        await writer.drain()
+                return False
             await send_http("404 Not Found", "text/plain", b"No update package")
-            return
+            return False
 
         await send_http("404 Not Found", "text/plain", b"Not Found")
 
@@ -1502,7 +1634,9 @@ class RollbackLobbyServer:
                 opp = self.clients[session.opponent_id]
                 opp.status = "AVAILABLE"
                 opp.opponent_id = None
+                opp.is_match_p1 = False
                 await opp.send({"type": "OPPONENT_DISCONNECTED", "name": session.name, "reason": "APP_CLOSED"})
+            self.live_streams.pop(session.name.lower(), None)
             if session.koth_room_id:
                 await self.leave_koth_room(session, "disconnected.")
             if session.room_partner_id or session.hosting_game:
@@ -1529,7 +1663,13 @@ class RollbackLobbyServer:
                 elif (now - m.get("last_activity", now)) > 120:
                     stale.append(m)
             for m in stale:
-                self.remove_matches_for_client(m["p1_id"])
+                if self._fast_relay and m.get("fast_id"):
+                    try:
+                        self._fast_relay.relay_remove_1v1(m["fast_id"])
+                    except Exception:
+                        pass
+                if m in self.active_matches:
+                    self.active_matches.remove(m)
             for k in [k for k, st in self.live_streams.items() if (now - st.get("last_update", 0.0)) > 15.0]:
                 del self.live_streams[k]
             for k, st in list(self.live_streams.items()):
@@ -1542,16 +1682,25 @@ class RollbackLobbyServer:
         cid_buf = ctypes.create_string_buffer(64)
         ip_buf = ctypes.create_string_buffer(32)
         port_val = ctypes.c_int(0)
+        lan_port_val = ctypes.c_int(0)
+        use_ex = bool(self._fast_relay and hasattr(self._fast_relay, "relay_pop_stun_event_ex"))
         while True:
-            while self._fast_relay and self._fast_relay.relay_pop_stun_event(cid_buf, 64, ip_buf, 32, ctypes.byref(port_val)) == 1:
+            while self._fast_relay and (
+                self._fast_relay.relay_pop_stun_event_ex(cid_buf, 64, ip_buf, 32, ctypes.byref(port_val), ctypes.byref(lan_port_val))
+                if use_ex
+                else self._fast_relay.relay_pop_stun_event(cid_buf, 64, ip_buf, 32, ctypes.byref(port_val))
+            ) == 1:
                 cid = cid_buf.value.decode("utf-8", errors="ignore").strip()
                 ip = ip_buf.value.decode("utf-8", errors="ignore").strip()
                 port = int(port_val.value)
+                lan_port = int(lan_port_val.value) if use_ex else 0
                 sess = self.clients.get(cid)
                 if sess:
                     changed = (sess.stun_ip != ip or sess.stun_port != port)
                     sess.stun_ip = ip
                     sess.stun_port = port
+                    if 1024 <= lan_port <= 65535:
+                        sess.lan_port = lan_port
                     if changed:
                         logger.info(f"STUN: {sess.name} ({cid}) -> {ip}:{port}")
                         asyncio.create_task(self.broadcast_player_list(sess.room))
@@ -1565,10 +1714,77 @@ class RollbackLobbyServer:
         else:
             asyncio.create_task(self.stun_poll_loop())
         server = await asyncio.start_server(self.handle_client, "0.0.0.0", LOBBY_PORT)
+        try:
+            await loop.create_datagram_endpoint(lambda: UDPVoiceRelayProtocol(), local_addr=("0.0.0.0", VOICE_PORT))
+            logger.info(f"Voice Relay UDP listening on 0.0.0.0:{VOICE_PORT}")
+        except Exception as exc:
+            logger.warning(f"Voice Relay UDP failed to bind port {VOICE_PORT}: {exc}")
         logger.info(f"Rollback Lobby TCP listening on 0.0.0.0:{LOBBY_PORT} (Public IP: {self.public_ip})")
         asyncio.create_task(self.cleanup_loop())
         async with server:
             await server.serve_forever()
+
+
+class UDPVoiceRelayProtocol(asyncio.DatagramProtocol):
+    """Lightweight UDP voice relay for room/match/spectator voice chat (port 7006).
+
+    Packet format:
+      [0..1]   magic 'S', 'V'
+      [2]      type: 1=join/keepalive, 2=audio, 3=leave
+      [3]      room_len (1..64)
+      [4]      name_len (0..32)
+      [5]      flags
+      [6..]    room_utf8 + name_utf8 + payload (8-bit u-law 16kHz mono audio)
+    """
+
+    def __init__(self):
+        self.transport = None
+        # room_key -> {addr: last_seen_monotonic}
+        self.rooms = {}
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        if len(data) < 6 or data[0] != 0x53 or data[1] != 0x56:  # 'SV'
+            return
+        ptype = data[2]
+        rlen = data[3]
+        nlen = data[4]
+        if rlen == 0 or rlen > 64 or nlen > 32 or len(data) < 6 + rlen + nlen:
+            return
+        room_key = data[6 : 6 + rlen].decode("utf-8", errors="ignore").strip().lower()
+        if not room_key:
+            return
+
+        now = time.monotonic()
+        peers = self.rooms.get(room_key)
+
+        if ptype == 3:  # leave
+            if peers and addr in peers:
+                del peers[addr]
+                if not peers:
+                    del self.rooms[room_key]
+            return
+
+        if peers is None:
+            peers = {}
+            self.rooms[room_key] = peers
+        peers[addr] = now
+
+        # Lazily prune stale peers (> 10s without packet/keepalive)
+        if len(peers) > 1:
+            stale = [a for a, ts in peers.items() if (now - ts) > 10.0]
+            for a in stale:
+                del peers[a]
+
+        if ptype == 2 and self.transport is not None and len(data) <= 1400:
+            for dst in list(peers.keys()):
+                if dst != addr:
+                    try:
+                        self.transport.sendto(data, dst)
+                    except Exception:
+                        pass
 
 
 if __name__ == "__main__":

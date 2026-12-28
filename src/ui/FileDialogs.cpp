@@ -5,23 +5,69 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+std::wstring utf8_to_wide(const char* s) {
+    if (!s || !*s) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (n <= 1) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), n);
+    w.pop_back();
+    return w;
+}
+
+std::wstring multi_sz_utf8_to_wide(const char* filter) {
+    if (!filter) return {};
+    std::wstring out;
+    const char* p = filter;
+    while (*p) {
+        std::wstring part = utf8_to_wide(p);
+        out.append(part);
+        out.push_back(L'\0');
+        while (*p) ++p;
+        ++p;
+    }
+    out.push_back(L'\0');
+    return out;
+}
+
+std::string wide_to_utf8(const wchar_t* w) {
+    if (!w || !*w) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return {};
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    s.pop_back();
+    return s;
+}
+
+} // namespace
 #endif
 
 namespace client::ui {
 
 bool browse_open_file(std::string& out_path, const char* title, const char* filter) {
 #ifdef _WIN32
-    char file_buf[MAX_PATH] = {};
-    OPENFILENAMEA ofn{};
+    wchar_t file_buf[MAX_PATH] = {};
+    const std::wstring wfilter = filter
+        ? multi_sz_utf8_to_wide(filter)
+        : std::wstring(L"All Files (*.*)\0*.*\0", 21);
+    const std::wstring wtitle = utf8_to_wide(title ? title : "Select File");
+    OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = filter ? filter : "All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = wfilter.c_str();
     ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = sizeof(file_buf);
-    ofn.lpstrTitle = title ? title : "Select File";
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = wtitle.c_str();
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
-    if (GetOpenFileNameA(&ofn)) {
-        out_path = file_buf;
+    if (GetOpenFileNameW(&ofn)) {
+        out_path = wide_to_utf8(file_buf);
         return true;
     }
 #else
@@ -34,17 +80,18 @@ bool browse_open_file(std::string& out_path, const char* title, const char* filt
 
 bool browse_folder(std::string& out_path, const char* title) {
 #ifdef _WIN32
-    BROWSEINFOA bi{};
-    bi.lpszTitle = title ? title : "Select Folder";
+    const std::wstring wtitle = utf8_to_wide(title ? title : "Select Folder");
+    BROWSEINFOW bi{};
+    bi.lpszTitle = wtitle.c_str();
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
 
-    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
     if (pidl) {
-        char path_buf[MAX_PATH] = {};
-        const bool ok = SHGetPathFromIDListA(pidl, path_buf) != FALSE;
+        wchar_t path_buf[MAX_PATH] = {};
+        const bool ok = SHGetPathFromIDListW(pidl, path_buf) != FALSE;
         CoTaskMemFree(pidl);
         if (ok) {
-            out_path = path_buf;
+            out_path = wide_to_utf8(path_buf);
             return true;
         }
     }

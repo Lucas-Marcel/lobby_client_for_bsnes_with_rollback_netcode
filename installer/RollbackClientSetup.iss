@@ -58,6 +58,9 @@ Source: "..\build\server_host.txt"; DestDir: "{app}"; Flags: ignoreversion
 #ifexist "..\build\rompack_url.txt"
 Source: "..\build\rompack_url.txt"; DestDir: "{app}"; Flags: ignoreversion
 #endif
+#ifexist "..\build\rompack_translated_url.txt"
+Source: "..\build\rompack_translated_url.txt"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "output\version.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\SDL2.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\libgcc_s_seh-1.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -84,6 +87,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    DelTree(ExpandConstant('{app}'), True, True, True);
+    if MsgBox('Do you want to keep your ROMs, profile, and speedrun records?', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDNO then
+    begin
+      DelTree(ExpandConstant('{app}'), True, True, True);
+    end;
   end;
 end;

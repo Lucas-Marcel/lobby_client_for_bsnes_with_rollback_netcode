@@ -26,12 +26,15 @@ public:
     AutoUpdater(const AutoUpdater&) = delete;
     AutoUpdater& operator=(const AutoUpdater&) = delete;
 
+    static std::string compute_file_sha256(const std::string& file_path);
     static std::string compute_self_exe_sha256();
     static bool is_newer_version(const std::string& remote_ver, const std::string& local_ver);
 
     void start_check(const std::string& server_host);
     void start_download(const std::string& server_host);
     bool verify_latest_build(const std::string& server_host);
+    /// Non-blocking throttled check: returns true unless an update is already known to be available.
+    bool verify_latest_build_async(const std::string& server_host);
     void skip_update() { m_skip_update.store(true); }
 
     UpdateState state() const { return static_cast<UpdateState>(m_state.load()); }
@@ -56,11 +59,15 @@ private:
     std::string m_update_url;
     std::string m_pkg_type;
     std::string m_remote_sha256;
+    std::string m_remote_installer_sha256;
     std::string m_local_sha256;
     std::string m_error;
     uint64_t m_expected_size = 0;
 
+    std::atomic<bool> m_async_verify_busy{false};
+    std::atomic<int64_t> m_last_async_verify_ms{0};
     std::thread m_thread;
+    std::thread m_verify_thread;
 };
 
 } // namespace client::netcode

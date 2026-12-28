@@ -208,6 +208,9 @@ auto Program::main() -> void {
     state.setMode(serializer::Mode::Load);
     emulator->unserialize(state);
   }
+  if(!fastForwarding && !rewinding) {
+    offlineReplayRecordFrame();
+  }
 
   if(emulatorSettings.autoSaveMemory.checked()) {
     auto currentTime = chrono::timestamp();
@@ -227,6 +230,7 @@ auto Program::quit() -> void {
   settings.general.crashed = false;
 
   netplayStop();
+  offlineReplayRecordStop();
   unload();
   settings.save();
   video.reset();

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -56,14 +57,14 @@ AutoUpdater::~AutoUpdater() {
     if (m_thread.joinable()) {
         m_thread.join();
     }
+    if (m_verify_thread.joinable()) {
+        m_verify_thread.join();
+    }
 }
 
-std::string AutoUpdater::compute_self_exe_sha256() {
-#ifdef _WIN32
-    char exe_path[MAX_PATH] = {};
-    const DWORD len = GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) return {};
-    std::ifstream f(std::string(exe_path, len), std::ios::binary);
+std::string AutoUpdater::compute_file_sha256(const std::string& file_path) {
+    if (file_path.empty()) return {};
+    std::ifstream f(file_path, std::ios::binary);
     if (!f.is_open()) return {};
 
     static constexpr uint32_t K[64] = {
@@ -144,6 +145,14 @@ std::string AutoUpdater::compute_self_exe_sha256() {
         }
     }
     return out;
+}
+
+std::string AutoUpdater::compute_self_exe_sha256() {
+#ifdef _WIN32
+    char exe_path[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return {};
+    return compute_file_sha256(std::string(exe_path, len));
 #else
     return {};
 #endif
@@ -228,11 +237,19 @@ bool AutoUpdater::http_get_raw(const std::string& host, int port, const std::str
 bool AutoUpdater::apply_version_json(const std::string& json_str) {
     if (m_skip_update.load()) return false;
     try {
-        const auto j = nlohmann::json::parse(json_str);
+        std::string clean_json = json_str;
+        if (clean_json.size() >= 3 &&
+            static_cast<unsigned char>(clean_json[0]) == 0xEF &&
+            static_cast<unsigned char>(clean_json[1]) == 0xBB &&
+            static_cast<unsigned char>(clean_json[2]) == 0xBF) {
+            clean_json.erase(0, 3);
+        }
+        const auto j = nlohmann::json::parse(clean_json);
         const std::string ver = j.value("version", "");
         const std::string url = j.value("url", "/api/update/download");
         const std::string pkg_type = j.value("package_type", "installer");
         const std::string remote_sha = to_lower_hex(j.value("exe_sha256", ""));
+        const std::string remote_inst_sha = to_lower_hex(j.value("installer_sha256", ""));
         const uint64_t sz = j.value("size", uint64_t(0));
         const std::string local_sha = compute_self_exe_sha256();
 
@@ -246,6 +263,7 @@ bool AutoUpdater::apply_version_json(const std::string& json_str) {
         std::lock_guard<std::mutex> lk(m_mutex);
         m_local_sha256 = local_sha;
         m_remote_sha256 = remote_sha;
+        m_remote_installer_sha256 = remote_inst_sha;
         m_remote_version = ver;
         m_update_url = url.empty() ? "/api/update/download" : url;
         m_pkg_type = pkg_type.empty() ? "installer" : pkg_type;
@@ -321,6 +339,42 @@ bool AutoUpdater::verify_latest_build(const std::string& server_host) {
     return true;
 }
 
+bool AutoUpdater::verify_latest_build_async(const std::string& server_host) {
+    if (has_no_autoupdate_marker() || m_skip_update.load()) return true;
+    const auto st = static_cast<UpdateState>(m_state.load());
+    if (st == UpdateState::Available || st == UpdateState::Downloading || st == UpdateState::ReadyToRestart) {
+        return false;
+    }
+
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t last_ms = m_last_async_verify_ms.load();
+    if (last_ms != 0 && (now_ms - last_ms) < 60000) {
+        return true;
+    }
+    if (m_async_verify_busy.exchange(true)) {
+        return true;
+    }
+    m_last_async_verify_ms.store(now_ms);
+    if (m_verify_thread.joinable()) {
+        m_verify_thread.join();
+    }
+    m_verify_thread = std::thread([this, server_host]() {
+        std::string body;
+        if (!m_abort.load() && http_get_raw(server_host, 7078, "/api/version", body, 2500) && !m_abort.load()) {
+            if (apply_version_json(body)) {
+                int expected = static_cast<int>(UpdateState::UpToDate);
+                if (!m_state.compare_exchange_strong(expected, static_cast<int>(UpdateState::Available))) {
+                    expected = static_cast<int>(UpdateState::Idle);
+                    m_state.compare_exchange_strong(expected, static_cast<int>(UpdateState::Available));
+                }
+            }
+        }
+        m_async_verify_busy.store(false);
+    });
+    return true;
+}
+
 void AutoUpdater::start_download(const std::string& server_host) {
     if (m_state.load() == static_cast<int>(UpdateState::Downloading)) return;
     if (m_thread.joinable()) m_thread.join();
@@ -329,16 +383,18 @@ void AutoUpdater::start_download(const std::string& server_host) {
 
     std::string url;
     std::string pkg_type;
+    std::string expected_installer_sha;
     uint64_t expected_size = 0;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
         url = m_update_url.empty() ? "/api/update/download" : m_update_url;
         pkg_type = m_pkg_type.empty() ? "installer" : m_pkg_type;
+        expected_installer_sha = m_remote_installer_sha256;
         expected_size = m_expected_size;
         m_error.clear();
     }
 
-    m_thread = std::thread([this, server_host, url, pkg_type, expected_size]() {
+    m_thread = std::thread([this, server_host, url, pkg_type, expected_installer_sha, expected_size]() {
 #ifdef _WIN32
         char exe_path[MAX_PATH] = {};
         const DWORD len = GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
@@ -360,10 +416,11 @@ void AutoUpdater::start_download(const std::string& server_host) {
 
         const bool is_full_url = (url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0);
         if (is_full_url) {
+            DeleteFileA(target_path.c_str());
             const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             HMODULE hUrlmon = LoadLibraryA("urlmon.dll");
             using PFN_URLDownloadToFileA = HRESULT(WINAPI*)(void*, LPCSTR, LPCSTR, DWORD, void*);
-            auto pDownload = hUrlmon ? reinterpret_cast<PFN_URLDownloadToFileA>(GetProcAddress(hUrlmon, "URLDownloadToFileA")) : nullptr;
+            auto pDownload = hUrlmon ? reinterpret_cast<PFN_URLDownloadToFileA>(reinterpret_cast<void*>(GetProcAddress(hUrlmon, "URLDownloadToFileA"))) : nullptr;
             const HRESULT hr = pDownload ? pDownload(nullptr, url.c_str(), target_path.c_str(), 0, nullptr) : E_FAIL;
             if (hUrlmon) FreeLibrary(hUrlmon);
             if (SUCCEEDED(com_hr)) CoUninitialize();
@@ -371,6 +428,19 @@ void AutoUpdater::start_download(const std::string& server_host) {
             if (FAILED(hr)) {
                 std::lock_guard<std::mutex> lk(m_mutex);
                 m_error = "HTTPS download failed.";
+                m_state.store(static_cast<int>(UpdateState::Error));
+                return;
+            }
+            std::ifstream check_in(target_path, std::ios::binary);
+            char magic[2] = {};
+            std::error_code fsec;
+            const auto fsz = std::filesystem::file_size(target_path, fsec);
+            check_in.read(magic, 2);
+            if (fsec || fsz < 1024 || check_in.gcount() < 2 || magic[0] != 'M' || magic[1] != 'Z' ||
+                (expected_size > 1 && static_cast<uint64_t>(fsz) != expected_size)) {
+                DeleteFileA(target_path.c_str());
+                std::lock_guard<std::mutex> lk(m_mutex);
+                m_error = "Invalid update package downloaded.";
                 m_state.store(static_cast<int>(UpdateState::Error));
                 return;
             }
@@ -410,10 +480,24 @@ void AutoUpdater::start_download(const std::string& server_host) {
             }
         }
 
+        if (expected_installer_sha.size() == 64) {
+            const std::string actual_sha = compute_file_sha256(target_path);
+            if (actual_sha.empty() || actual_sha != expected_installer_sha) {
+                DeleteFileA(target_path.c_str());
+                std::lock_guard<std::mutex> lk(m_mutex);
+                m_error = "Update package integrity check failed (SHA-256 mismatch).";
+                m_state.store(static_cast<int>(UpdateState::Error));
+                return;
+            }
+        }
+
         if (pkg_type == "installer") {
             std::string install_dir = exe_str;
             const size_t slash = install_dir.find_last_of("\\/");
             if (slash != std::string::npos) install_dir = install_dir.substr(0, slash);
+            while (install_dir.size() > 1 && (install_dir.back() == '\\' || install_dir.back() == '/')) {
+                install_dir.pop_back();
+            }
             const std::string cmd = "\"" + setup_path + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"" + install_dir + "\"";
             std::vector<char> cmd_buf(cmd.begin(), cmd.end());
             cmd_buf.push_back('\0');
