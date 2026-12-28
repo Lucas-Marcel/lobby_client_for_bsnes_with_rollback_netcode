@@ -98,16 +98,28 @@ void render_koth_view(
             : std::floor(avail_w * 0.36f);
         const float list_w = std::max(220.0f, avail_w - create_w);
 
-        // Left: Create KOTH Room
+        // Left: Create KOTH / Crew Battle Room
+        const bool is_crew_sel = (state.koth_create_format_idx == 1);
         ImGui::BeginChild("##KothCreateCol", ImVec2(create_w, body_h), true);
         {
-            ImGui::TextColored(theme.accent, "%s", tr(lang, "CREATE KOTH ROOM", "CRIAR SALA KOTH", "CREAR SALA KOTH"));
+            ImGui::TextColored(
+                is_crew_sel ? theme.green : theme.accent,
+                "%s",
+                is_crew_sel
+                    ? tr(lang, "CREATE CREW BATTLE", "CRIAR CREW BATTLE", "CREAR CREW BATTLE")
+                    : tr(lang, "CREATE KOTH ROOM", "CRIAR SALA KOTH", "CREAR SALA KOTH"));
             ImGui::Separator();
             ImGui::Spacing();
-            ImGui::TextWrapped("%s", tr(lang,
-                "Classic Online Arcade queue: winner stays King (#1), loser goes to the back of the line while others watch live.",
-                "Fila clássica de fliperama: quem vence fica como Rei (#1), quem perde desce pro fim da fila enquanto os outros assistem ao vivo.",
-                "Cola clásica de arcade: quien gana se queda como Rey (#1), quien pierde baja al final mientras los demás miran en vivo."));
+            ImGui::TextWrapped("%s",
+                is_crew_sel
+                    ? tr(lang,
+                        "Team elimination battle: Team A vs Team B in 1v1 matches. Winners stay in, losers are eliminated (KO) until one team wins!",
+                        "Batalha de times por eliminação: Time A vs Time B em lutas 1v1. Quem vence fica, quem perde sai (KO) até restar um time!",
+                        "Batalla de equipos por eliminación: Equipo A vs Equipo B en 1v1. Quien gana se queda, quien pierde queda KO hasta que gane un equipo.")
+                    : tr(lang,
+                        "Classic Online Arcade queue: winner stays King (#1), loser goes to the back of the line while others watch live.",
+                        "Fila clássica de fliperama: quem vence fica como Rei (#1), quem perde desce pro fim da fila enquanto os outros assistem ao vivo.",
+                        "Cola clásica de arcade: quien gana se queda como Rey (#1), quien pierde baja al final mientras los demás miran en vivo."));
             ImGui::Spacing();
 
             const float iw = ImGui::GetContentRegionAvail().x;
@@ -167,18 +179,18 @@ void render_koth_view(
 
         ImGui::SameLine(0.0f, gap);
 
-        // Right: Active KOTH Rooms List
+        // Right: Active KOTH / Crew Battle Rooms List
         ImGui::BeginChild("##KothBrowserCol", ImVec2(list_w, body_h), true);
         {
-            ImGui::TextColored(theme.accent, "%s (%zu)", tr(lang, "ACTIVE KOTH ROOMS", "SALAS KOTH ATIVAS", "SALAS KOTH ACTIVAS"), state.koth_rooms.size());
+            ImGui::TextColored(theme.accent, "%s (%zu)", tr(lang, "ACTIVE KOTH / CREW ROOMS", "SALAS KOTH / CREW ATIVAS", "SALAS KOTH / CREW ACTIVAS"), state.koth_rooms.size());
             ImGui::Separator();
             ImGui::Spacing();
 
             if (state.koth_rooms.empty()) {
                 ImGui::TextColored(theme.muted, "%s", tr(lang,
-                    "No King of the Hill rooms open right now.\nCreate one on the left to start the queue!",
-                    "Nenhuma sala King of the Hill aberta agora.\nCrie uma à esquerda para começar a fila!",
-                    "No hay salas King of the Hill abiertas ahora.\n¡Crea una a la izquierda para empezar la cola!"));
+                    "No KOTH or Crew Battle rooms open right now.\nCreate one on the left to start playing!",
+                    "Nenhuma sala KOTH ou Crew Battle aberta agora.\nCrie uma à esquerda para começar!",
+                    "No hay salas KOTH o Crew Battle abiertas ahora.\n¡Crea una a la izquierda para empezar!"));
             } else {
                 for (const auto& r : state.koth_rooms) {
                     const float cw = ImGui::GetContentRegionAvail().x;
@@ -375,10 +387,9 @@ void render_koth_view(
             ImGui::Spacing();
             const bool a_won = (kr.crew_winner == "A");
             ImGui::TextColored(a_won ? ImVec4(0.38f, 0.65f, 0.98f, 1.0f) : ImVec4(0.97f, 0.44f, 0.44f, 1.0f),
-                "%s %s %s",
+                "%s %s",
                 a_won ? tr(lang, "TEAM A", "TIME A", "EQUIPO A") : tr(lang, "TEAM B", "TIME B", "EQUIPO B"),
-                tr(lang, "WINS THE CREW BATTLE!", "VENCEU A CREW BATTLE!", "¡GANÓ LA CREW BATTLE!"),
-                "");
+                tr(lang, "WINS THE CREW BATTLE!", "VENCEU A CREW BATTLE!", "¡GANÓ LA CREW BATTLE!"));
         }
 
         ImGui::Spacing();
