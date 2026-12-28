@@ -1890,7 +1890,7 @@ void render_quick_guide_modal(LobbyState& state, const ThemePalette& theme) {
     const float modal_h = std::min(vp->WorkSize.y - 32.0f, std::round(530.0f * ui_scale));
     ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Appearing);
     bool open = true;
-    const char* popup_title = tr(lang, "Quick Guide##Modal11", "Guia Rápido##Modal11", "Guía Rápida##Modal11");
+    const char* popup_title = tr(lang, "Quick Guide###Modal11", "Guia Rápido###Modal11", "Guía Rápida###Modal11");
     if (ImGui::BeginPopupModal(popup_title, &open, ImGuiWindowFlags_NoResize)) {
         ImGui::TextColored(
             theme.accent,
@@ -2066,7 +2066,7 @@ void render_active_modal(
             break;
         }
         case ModalType::QuickGuide:
-            ImGui::OpenPopup("Quick Guide##Modal11");
+            ImGui::OpenPopup(tr(state.profile.language_idx, "Quick Guide###Modal11", "Guia Rápido###Modal11", "Guía Rápida###Modal11"));
             render_quick_guide_modal(state, theme);
             break;
     }
