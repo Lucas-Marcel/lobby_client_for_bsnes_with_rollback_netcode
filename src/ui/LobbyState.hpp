@@ -26,7 +26,8 @@ enum class ModalType {
     ReplaysBrowser,     // Modal 7
     PlayOffline,        // Modal 8: Emulator + ROM offline launcher
     HostMatch,          // Modal 9: Host match configuration
-    LiveSpectate        // Modal 10: Live match spectator viewer
+    LiveSpectate,       // Modal 10: Live match spectator viewer
+    QuickGuide          // Modal 11: Quick start guide & shortcuts
 };
 
 struct PlayerInfo {
@@ -130,11 +131,11 @@ struct UserProfile {
     int default_room_idx = 0;
     int default_delay = 0;
     bool vsync = true;
-    bool voice_ptt_mode = true;
     int voice_ptt_vk = 'V';
     float voice_volume = 1.0f;
     std::string voice_input_device;
     std::string voice_output_device;
+    std::vector<std::string> friends;
 };
 
 struct HostedRoom {
@@ -167,7 +168,10 @@ enum class MainTab {
     Channels,
     Speedrun,
     Koth,
-    Translated
+    Translated,
+    Friends,
+    Rankings,
+    Tournaments
 };
 
 struct KothRoomSummary {
@@ -184,6 +188,10 @@ struct KothRoomSummary {
     int win_streak = 0;
     bool in_match = false;
     std::string rom_hash;
+    bool crew_mode = false;
+    int team_a_wins = 0;
+    int team_b_wins = 0;
+    std::string crew_winner;
 };
 
 struct KothMember {
@@ -193,6 +201,8 @@ struct KothMember {
     int avatar_idx = 0;
     int ping_ms = 0;
     std::string status = "AVAILABLE";
+    std::string team;
+    bool eliminated = false;
 };
 
 struct KothRoomState {
@@ -207,6 +217,10 @@ struct KothRoomState {
     std::string rom_hash;
     int win_streak = 0;
     bool in_match = false;
+    bool crew_mode = false;
+    int team_a_wins = 0;
+    int team_b_wins = 0;
+    std::string crew_winner;
     std::string p1_report;
     std::string p2_report;
     std::vector<KothMember> members;
@@ -343,7 +357,6 @@ struct LobbyState {
         bool active = false;
         bool mic_muted = false;
         bool deafened = false;
-        bool ptt_mode = true; // Push-to-talk (V) by default
         bool transmitting = false;
         float volume = 1.0f;
         float mic_level = 0.0f;
@@ -359,6 +372,7 @@ struct LobbyState {
     int koth_create_delay = 0;
     int koth_create_mode_idx = 0; // 0: P2P, 1: RELAY
     int koth_create_max_players = 16;
+    int koth_create_format_idx = 0; // 0: KOTH (Queue), 1: Crew Battle (A vs B)
 
     // Fightcade 2-inspired Game Channels browser state
     struct JoinedChannel {
@@ -376,6 +390,111 @@ struct LobbyState {
     std::unordered_map<std::string, std::vector<ChatMessage>> channel_chats;
     char channel_chat_input[512] = {};
     bool scroll_channel_chat = false;
+
+    // Featured Arena Event ("Jogo em Destaque")
+    struct FeaturedEvent {
+        bool active = false;
+        std::string title;
+        std::string game;
+        std::string mode;     // "KOTH" | "COOP" | "VERSUS" | "SPEEDRUN" | "TRANSLATED"
+        std::string schedule; // e.g. "Hoje • 20:00 BRT"
+        std::string note;
+    };
+    FeaturedEvent featured_event;
+
+    // Friends, Direct Messages (DM) & 1-Click Invites
+    struct DirectMessageThread {
+        std::string peer_name;
+        int unread_count = 0;
+        std::vector<ChatMessage> messages;
+    };
+    struct PendingInvite {
+        bool active = false;
+        std::string from_id;
+        std::string from_name;
+        std::string game;
+        std::string mode;    // "ROOM" | "KOTH" | "CHANNEL"
+        std::string room_id;
+    };
+    std::string dm_target_name;
+    char dm_input[256] = {};
+    bool dm_scroll_to_bottom = false;
+    std::unordered_map<std::string, DirectMessageThread> dm_threads;
+    PendingInvite pending_invite;
+
+    // Winrate, Match History & Rankings per game
+    struct PlayerRankingEntry {
+        std::string name;
+        int wins = 0;
+        int losses = 0;
+        int streak = 0;
+        int best_streak = 0;
+    };
+    struct MatchHistoryEntry {
+        std::string timestamp;
+        std::string game;
+        std::string winner;
+        std::string loser;
+        std::string mode; // "ONLINE" | "KOTH"
+    };
+    std::unordered_map<std::string, PlayerRankingEntry> overall_stats; // key: lowercase name
+    std::vector<PlayerRankingEntry> global_rankings;
+    std::unordered_map<std::string, std::vector<PlayerRankingEntry>> game_rankings; // key: game name
+    std::vector<MatchHistoryEntry> match_history;
+    char rankings_game_filter[128] = {};
+
+    // Post-match 1v1 result report banner (feeds Rankings)
+    struct PostMatchReport {
+        bool active = false;
+        std::string opponent;
+        std::string game;
+        bool was_koth = false;
+    };
+    PostMatchReport post_match_report;
+
+    // Tournaments / Single-Elimination Brackets (4, 8, 16 players)
+    struct TournamentMatch {
+        int round_idx = 0;
+        int match_idx = 0;
+        std::string p1;
+        std::string p2;
+        std::string winner;
+        bool in_progress = false;
+    };
+    struct TournamentSummary {
+        std::string id;
+        std::string name;
+        std::string host_name;
+        std::string game;
+        std::string mode = "P2P";
+        int delay_frames = 0;
+        int max_players = 8;
+        int count = 0;
+        std::string status = "OPEN"; // "OPEN" | "RUNNING" | "FINISHED"
+        std::string champion;
+    };
+    struct TournamentState {
+        bool active = false;
+        std::string id;
+        std::string name;
+        std::string host_id;
+        std::string host_name;
+        std::string game;
+        std::string mode = "P2P";
+        int delay_frames = 0;
+        int max_players = 8;
+        std::string status = "OPEN";
+        std::string champion;
+        std::vector<std::string> players;
+        std::vector<TournamentMatch> matches;
+    };
+    std::vector<TournamentSummary> tournaments;
+    TournamentState tournament;
+    char tourney_create_name[64] = {};
+    char tourney_create_game[128] = {};
+    int tourney_create_max_idx = 1; // 0: 4, 1: 8, 2: 16
+    int tourney_create_delay = 0;
+    int tourney_create_mode_idx = 0; // 0: P2P, 1: RELAY
 
     static LobbyState create_preview_state() {
         LobbyState s;

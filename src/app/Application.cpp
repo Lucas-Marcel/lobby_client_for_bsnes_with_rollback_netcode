@@ -113,11 +113,19 @@ void load_persisted_profile(ui::LobbyState& lobby) {
         lobby.profile.challenge_sound = j.value("challenge_sound", lobby.profile.challenge_sound);
         lobby.profile.default_delay = std::clamp(j.value("default_delay", lobby.profile.default_delay), 0, 8);
         lobby.profile.language_idx = std::clamp(j.value("language_idx", lobby.profile.language_idx), 0, 2);
-        lobby.profile.voice_ptt_mode = j.value("voice_ptt_mode", lobby.profile.voice_ptt_mode);
         lobby.profile.voice_ptt_vk = j.value("voice_ptt_vk", lobby.profile.voice_ptt_vk);
         lobby.profile.voice_volume = std::clamp(j.value("voice_volume", lobby.profile.voice_volume), 0.0f, 2.0f);
         lobby.profile.voice_input_device = j.value("voice_input_device", lobby.profile.voice_input_device);
         lobby.profile.voice_output_device = j.value("voice_output_device", lobby.profile.voice_output_device);
+        if (j.contains("friends") && j["friends"].is_array()) {
+            lobby.profile.friends.clear();
+            for (const auto& f : j["friends"]) {
+                if (f.is_string()) {
+                    const std::string fn = f.get<std::string>();
+                    if (!fn.empty()) lobby.profile.friends.push_back(fn);
+                }
+            }
+        }
     } catch (...) {
     }
 }
@@ -137,11 +145,11 @@ void save_persisted_profile(const ui::UserProfile& profile) {
             {"challenge_sound", profile.challenge_sound},
             {"default_delay", profile.default_delay},
             {"language_idx", profile.language_idx},
-            {"voice_ptt_mode", profile.voice_ptt_mode},
             {"voice_ptt_vk", profile.voice_ptt_vk},
             {"voice_volume", profile.voice_volume},
             {"voice_input_device", profile.voice_input_device},
-            {"voice_output_device", profile.voice_output_device}
+            {"voice_output_device", profile.voice_output_device},
+            {"friends", profile.friends}
         };
         std::ofstream ofs(p, std::ios::trunc);
         if (ofs.is_open()) {
@@ -493,6 +501,10 @@ bool Application::init(const std::string& title, int width, int height) {
         params.format = info.format;
         params.mode = info.mode;
         params.server_host = m_lobby.profile.server_host;
+        m_lobby.post_match_report.active = false;
+        m_lobby.post_match_report.opponent = info.opponent_name;
+        m_lobby.post_match_report.game = info.game;
+        m_lobby.post_match_report.was_koth = m_lobby.koth_room.active || m_lobby.tournament.active;
         if (params.is_host) {
             params.p1_name = m_lobby.profile.nickname;
             params.p2_name = info.opponent_name;
@@ -591,11 +603,9 @@ bool Application::init(const std::string& title, int width, int height) {
         }
     }
 
-    m_voice.set_ptt_mode(m_lobby.profile.voice_ptt_mode);
     m_voice.set_ptt_vk(m_lobby.profile.voice_ptt_vk);
     m_voice.set_volume(m_lobby.profile.voice_volume);
     m_voice.set_devices(m_lobby.profile.voice_input_device, m_lobby.profile.voice_output_device);
-    m_lobby.voice.ptt_mode = m_lobby.profile.voice_ptt_mode;
     m_lobby.voice.volume = m_lobby.profile.voice_volume;
 
     m_running = true;
@@ -724,7 +734,10 @@ void Application::update(double /*dt_seconds*/) {
         m_opponent_already_disconnected = false;
         m_lobby_client.send_match_finish();
         m_lobby_client.send_status(m_lobby.profile.available);
-        push_system_chat("Emulator exited — returned to lobby.");
+        if (!m_lobby.post_match_report.was_koth && !m_lobby.post_match_report.opponent.empty()) {
+            m_lobby.post_match_report.active = true;
+        }
+        push_system_chat("Emulator exited - returned to lobby.");
     }
     if (core::EmulatorRegistry::poll_process_exited(m_spectate_emu_process)) {
         close_chat_bridge();
@@ -736,7 +749,6 @@ void Application::update(double /*dt_seconds*/) {
     if (m_lobby.voice.active) {
         m_lobby.voice.mic_muted = m_voice.is_mic_muted();
         m_lobby.voice.deafened = m_voice.is_deafened();
-        m_lobby.voice.ptt_mode = m_voice.is_ptt_mode();
         m_lobby.voice.transmitting = m_voice.is_transmitting();
         m_lobby.voice.volume = m_voice.volume();
         m_lobby.voice.mic_level = m_voice.mic_level();
@@ -1188,12 +1200,6 @@ void Application::render() {
         m_voice.set_deafened(deafened);
         m_lobby.voice.deafened = deafened;
     };
-    lobby_cb.on_voice_toggle_ptt = [this](bool ptt) {
-        m_voice.set_ptt_mode(ptt);
-        m_lobby.voice.ptt_mode = ptt;
-        m_lobby.profile.voice_ptt_mode = ptt;
-        save_persisted_profile(m_lobby.profile);
-    };
     lobby_cb.on_voice_volume_changed = [this](float vol) {
         m_voice.set_volume(vol);
         m_lobby.voice.volume = vol;
@@ -1203,6 +1209,81 @@ void Application::render() {
     lobby_cb.on_voice_leave = [this]() {
         m_voice.stop();
         m_lobby.voice.active = false;
+    };
+    lobby_cb.on_toggle_friend = [this](const std::string& name) {
+        if (name.empty()) return;
+        std::string lower = name;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        auto it = std::find_if(m_lobby.profile.friends.begin(), m_lobby.profile.friends.end(), [&](const std::string& f) {
+            std::string fl = f;
+            for (char& c : fl) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return fl == lower;
+        });
+        if (it != m_lobby.profile.friends.end()) {
+            m_lobby.profile.friends.erase(it);
+        } else {
+            m_lobby.profile.friends.push_back(name);
+        }
+        save_persisted_profile(m_lobby.profile);
+    };
+    lobby_cb.on_send_dm = [this](const std::string& target_name, const std::string& text) {
+        m_lobby_client.send_dm(target_name, text);
+    };
+    lobby_cb.on_send_invite = [this](const std::string& target_name, const std::string& game, const std::string& mode, const std::string& room_id) {
+        m_lobby_client.send_invite(target_name, game, mode, room_id);
+        push_system_chat("Invite sent to " + target_name + (game.empty() ? "." : " for " + game + "."));
+    };
+    lobby_cb.on_accept_invite = [this, ensure_up_to_date](const ui::LobbyState::PendingInvite& invite) {
+        if (!ensure_up_to_date()) return;
+        if (invite.mode == "KOTH" && !invite.room_id.empty()) {
+            m_lobby_client.send_koth_join(invite.room_id);
+            m_lobby.active_tab = ui::MainTab::Koth;
+        } else if (!invite.game.empty()) {
+            // Try joining matching open host first
+            bool joined_host = false;
+            for (const auto& h : m_lobby.open_hosts) {
+                if (h.host_name == invite.from_name || (!invite.from_id.empty() && h.host_id == invite.from_id)) {
+                    m_lobby_client.send_host_join(h.host_id);
+                    joined_host = true;
+                    break;
+                }
+            }
+            if (!joined_host) {
+                m_lobby.active_tab = ui::MainTab::Channels;
+                m_lobby.channel_lobby_open = false;
+                std::snprintf(m_lobby.channel_search, sizeof(m_lobby.channel_search), "%s", invite.game.c_str());
+            }
+        }
+        m_lobby.pending_invite.active = false;
+    };
+    lobby_cb.on_refresh_rankings = [this]() {
+        m_lobby_client.send_rankings_list();
+    };
+    lobby_cb.on_report_1v1_result = [this](const std::string& game, const std::string& winner, const std::string& loser) {
+        m_lobby_client.send_match_result(game, winner, loser, "ONLINE");
+        m_lobby.post_match_report.active = false;
+        push_system_chat("Match result saved: " + winner + " beat " + loser + " (" + game + ").");
+    };
+    lobby_cb.on_tourney_create = [this, ensure_up_to_date](const std::string& name, const std::string& game, int max_players, int delay, const std::string& mode) {
+        if (!ensure_up_to_date()) return;
+        m_lobby_client.send_tourney_create(name, game, max_players, delay, mode);
+    };
+    lobby_cb.on_tourney_join = [this, ensure_up_to_date](const std::string& id) {
+        if (!ensure_up_to_date()) return;
+        m_lobby_client.send_tourney_join(id);
+    };
+    lobby_cb.on_tourney_leave = [this]() {
+        m_lobby_client.send_tourney_leave();
+    };
+    lobby_cb.on_tourney_start = [this]() {
+        m_lobby_client.send_tourney_start();
+    };
+    lobby_cb.on_tourney_start_match = [this, ensure_up_to_date](int r, int m) {
+        if (!ensure_up_to_date()) return;
+        m_lobby_client.send_tourney_start_match(r, m);
+    };
+    lobby_cb.on_tourney_report = [this](int r, int m, const std::string& winner) {
+        m_lobby_client.send_tourney_report(r, m, winner);
     };
     lobby_cb.on_voice_join_toggle = [this]() {
         if (m_voice.is_active()) {
@@ -1231,13 +1312,13 @@ void Application::render() {
             m_lobby.voice.active = true;
         }
     };
-    lobby_cb.on_koth_create = [this, ensure_up_to_date](const std::string& game, const std::string& /*rom_path*/, int delay, const std::string& mode, int max_players) {
+    lobby_cb.on_koth_create = [this, ensure_up_to_date](const std::string& game, const std::string& /*rom_path*/, int delay, const std::string& mode, int max_players, bool crew_mode) {
         if (!ensure_up_to_date()) return;
         std::string rhash;
         if (const auto* cfg = m_emulators.find_by_id("bsnes")) {
             rhash = m_emulators.compute_rom_hash(*cfg, game);
         }
-        m_lobby_client.send_koth_create(game, delay, mode, max_players, rhash);
+        m_lobby_client.send_koth_create(game, delay, mode, max_players, rhash, crew_mode);
     };
     lobby_cb.on_koth_join = [this, ensure_up_to_date](const ui::KothRoomSummary& room) {
         if (!ensure_up_to_date()) return;
@@ -1255,6 +1336,12 @@ void Application::render() {
     };
     lobby_cb.on_koth_skip = [this]() {
         m_lobby_client.send_koth_skip();
+    };
+    lobby_cb.on_koth_set_team = [this](const std::string& team) {
+        m_lobby_client.send_koth_set_team(team);
+    };
+    lobby_cb.on_koth_crew_reset = [this]() {
+        m_lobby_client.send_koth_crew_reset();
     };
     lobby_cb.on_koth_start = [this, ensure_up_to_date]() {
         if (!ensure_up_to_date()) return;

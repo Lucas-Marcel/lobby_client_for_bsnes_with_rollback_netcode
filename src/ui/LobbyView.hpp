@@ -33,19 +33,32 @@ struct LobbyCallbacks {
     std::function<void()> on_save_speedruns;
     std::function<void(const SpeedrunEntry& entry)> on_submit_speedrun;
     std::function<void()> on_refresh_speedruns;
-    std::function<void(const std::string& game, const std::string& rom_path, int delay, const std::string& mode, int max_players)> on_koth_create;
+    std::function<void(const std::string& game, const std::string& rom_path, int delay, const std::string& mode, int max_players, bool crew_mode)> on_koth_create;
     std::function<void(const KothRoomSummary&)> on_koth_join;
     std::function<void()> on_koth_leave;
     std::function<void()> on_koth_skip;
+    std::function<void(const std::string& team)> on_koth_set_team;
+    std::function<void()> on_koth_crew_reset;
     std::function<void()> on_koth_start;
     std::function<void(const std::string& winner, bool host_override)> on_koth_report;
     std::function<void(const std::string& text)> on_koth_chat;
     std::function<void(bool muted)> on_voice_toggle_mic;
     std::function<void(bool deafened)> on_voice_toggle_deafen;
-    std::function<void(bool ptt)> on_voice_toggle_ptt;
     std::function<void(float volume)> on_voice_volume_changed;
     std::function<void()> on_voice_leave;
     std::function<void()> on_voice_join_toggle;
+    std::function<void(const std::string& name)> on_toggle_friend;
+    std::function<void(const std::string& target_name, const std::string& text)> on_send_dm;
+    std::function<void(const std::string& target_name, const std::string& game, const std::string& mode, const std::string& room_id)> on_send_invite;
+    std::function<void(const LobbyState::PendingInvite& invite)> on_accept_invite;
+    std::function<void()> on_refresh_rankings;
+    std::function<void(const std::string& game, const std::string& winner, const std::string& loser)> on_report_1v1_result;
+    std::function<void(const std::string& name, const std::string& game, int max_players, int delay, const std::string& mode)> on_tourney_create;
+    std::function<void(const std::string& id)> on_tourney_join;
+    std::function<void()> on_tourney_leave;
+    std::function<void()> on_tourney_start;
+    std::function<void(int round_idx, int match_idx)> on_tourney_start_match;
+    std::function<void(int round_idx, int match_idx, const std::string& winner)> on_tourney_report;
 };
 
 /// Draws a clean player initials badge at `pos` with `size`.

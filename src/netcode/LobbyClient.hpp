@@ -73,15 +73,27 @@ public:
     void send_spectate_join(const std::string& p1_name);
     void send_spectate_leave();
     void send_match_finish();
-    void send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash = "");
+    void send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash = "", bool crew_mode = false);
     void send_koth_join(const std::string& room_id);
     void send_koth_leave();
     void send_koth_skip();
+    void send_koth_set_team(const std::string& team, const std::string& target_id = "");
+    void send_koth_crew_reset();
     void send_koth_start(int delay_frames = -1);
     void send_koth_report(const std::string& winner, bool host_override = false);
     void send_koth_chat(const std::string& text);
     void send_speedrun_submit(const ui::SpeedrunEntry& entry);
     void send_speedrun_list();
+    void send_dm(const std::string& target_name, const std::string& text);
+    void send_invite(const std::string& target_name, const std::string& game, const std::string& mode, const std::string& room_id = "");
+    void send_rankings_list();
+    void send_match_result(const std::string& game, const std::string& winner, const std::string& loser, const std::string& mode = "ONLINE");
+    void send_tourney_create(const std::string& name, const std::string& game, int max_players, int delay, const std::string& mode);
+    void send_tourney_join(const std::string& room_id);
+    void send_tourney_leave();
+    void send_tourney_start();
+    void send_tourney_start_match(int round_idx, int match_idx);
+    void send_tourney_report(int round_idx, int match_idx, const std::string& winner);
 
     /// Sends a UDP STUN_PROBE:<id> packet to the lobby server's UDP port (7000)
     /// so the server learns our NAT-mapped public IP and port.

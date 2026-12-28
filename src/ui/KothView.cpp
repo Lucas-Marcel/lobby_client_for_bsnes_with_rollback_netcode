@@ -116,6 +116,14 @@ void render_koth_view(
                 has_rom ? sel_stem.c_str() : tr(lang, "Pick a ROM above", "Escolha uma ROM acima", "Elige una ROM arriba"));
             ImGui::Spacing();
 
+            const char* formats[] = {
+                tr(lang, "KOTH (Winner Stays)", "KOTH (Rei da Mesa)", "KOTH (Rey de la Mesa)"),
+                tr(lang, "Crew Battle (Team A vs B)", "Crew Battle (Time A vs B)", "Crew Battle (Equipo A vs B)")
+            };
+            ImGui::TextColored(theme.sub, "%s", tr(lang, "Format", "Formato", "Formato"));
+            ImGui::SetNextItemWidth(iw);
+            ImGui::Combo("##KothFormat", &state.koth_create_format_idx, formats, IM_ARRAYSIZE(formats));
+
             ImGui::TextColored(theme.sub, "%s", tr(lang, "Frame Delay", "Delay de Frames", "Delay de Frames"));
             ImGui::SetNextItemWidth(iw);
             ImGui::SliderInt("##KothDelay", &state.koth_create_delay, 0, 7, "%d f");
@@ -131,9 +139,12 @@ void render_koth_view(
 
             ImGui::Spacing();
             const bool can_create = state.connected && has_rom;
+            const bool is_crew_create = (state.koth_create_format_idx == 1);
             if (koth_button(
                     "##KothCreateBtn",
-                    tr(lang, "Open KOTH Room", "Abrir Sala KOTH", "Abrir Sala KOTH"),
+                    is_crew_create
+                        ? tr(lang, "Open Crew Battle", "Abrir Crew Battle", "Abrir Crew Battle")
+                        : tr(lang, "Open KOTH Room", "Abrir Sala KOTH", "Abrir Sala KOTH"),
                     ImVec2(iw, std::round(36.0f * ui_scale)),
                     theme.green,
                     IM_COL32(10, 20, 14, 255),
@@ -141,7 +152,7 @@ void render_koth_view(
                     !can_create)) {
                 if (callbacks.on_koth_create) {
                     const std::string mode_str = (state.koth_create_mode_idx == 1) ? "RELAY" : "P2P";
-                    callbacks.on_koth_create(selected_rom_title, selected_rom_path, state.koth_create_delay, mode_str, state.koth_create_max_players);
+                    callbacks.on_koth_create(selected_rom_title, selected_rom_path, state.koth_create_delay, mode_str, state.koth_create_max_players, is_crew_create);
                 }
             }
             if (!state.connected) {
@@ -196,10 +207,15 @@ void render_koth_view(
                     const float right_limit = p0.x + cw - join_w - 18.0f;
 
                     dl->PushClipRect(ImVec2(tx, p0.y + 4.0f), ImVec2(std::max(tx + 20.0f, right_limit), p0.y + ch - 4.0f), true);
-                    dl->AddText(ImVec2(tx, p0.y + 8.0f), to_imu32(theme.text), gstem.c_str());
+                    std::string title_line = r.crew_mode ? ("[CREW] " + gstem) : gstem;
+                    dl->AddText(ImVec2(tx, p0.y + 8.0f), to_imu32(r.crew_mode ? theme.accent : theme.text), title_line.c_str());
 
                     char info_buf[192];
-                    if (r.win_streak > 0 && !r.king_name.empty()) {
+                    if (r.crew_mode) {
+                        std::snprintf(info_buf, sizeof(info_buf), "A %d x %d B  |  %d/%d  |  %s %df",
+                            r.team_a_wins, r.team_b_wins,
+                            r.count, r.max_players, r.mode.c_str(), r.delay_frames);
+                    } else if (r.win_streak > 0 && !r.king_name.empty()) {
                         std::snprintf(info_buf, sizeof(info_buf), "%s: %s (%dW)  |  %d/%d  |  %s %df",
                             tr(lang, "King", "Rei", "Rey"), r.king_name.c_str(), r.win_streak,
                             r.count, r.max_players, r.mode.c_str(), r.delay_frames);
@@ -215,7 +231,9 @@ void render_koth_view(
                     const bool full = (r.count >= r.max_players);
                     if (koth_button(
                             "##KothJoinBtn",
-                            full ? tr(lang, "Full", "Cheia", "Llena") : tr(lang, "Join Queue", "Entrar na Fila", "Entrar"),
+                            full ? tr(lang, "Full", "Cheia", "Llena")
+                                 : (r.crew_mode ? tr(lang, "Join Crew", "Entrar Time", "Entrar Equipo")
+                                                : tr(lang, "Join Queue", "Entrar na Fila", "Entrar")),
                             ImVec2(join_w, join_h),
                             theme.accent,
                             IM_COL32(10, 16, 24, 255),
@@ -236,12 +254,44 @@ void render_koth_view(
     }
 
     // =========================================================================
-    // CASE B: INSIDE A KOTH ROOM -> ARENA | QUEUE | CHAT
+    // CASE B: INSIDE A KOTH / CREW BATTLE ROOM -> ARENA | QUEUE/TEAMS | CHAT
     // =========================================================================
     const auto& kr = state.koth_room;
     const bool is_host = (!self_id.empty() && kr.host_id == self_id);
-    const bool is_p1 = (!self_id.empty() && !kr.members.empty() && kr.members[0].id == self_id);
-    const bool is_p2 = (!self_id.empty() && kr.members.size() >= 2 && kr.members[1].id == self_id);
+
+    std::vector<const KothMember*> team_a_members;
+    std::vector<const KothMember*> team_b_members;
+    const KothMember* p1_member = nullptr;
+    const KothMember* p2_member = nullptr;
+    int a_alive_count = 0;
+    int b_alive_count = 0;
+    std::string my_team = "A";
+
+    if (kr.crew_mode) {
+        for (const auto& m : kr.members) {
+            if (!self_id.empty() && m.id == self_id) my_team = (m.team == "B") ? "B" : "A";
+            if (m.team == "B") {
+                team_b_members.push_back(&m);
+                if (!m.eliminated) {
+                    ++b_alive_count;
+                    if (!p2_member) p2_member = &m;
+                }
+            } else {
+                team_a_members.push_back(&m);
+                if (!m.eliminated) {
+                    ++a_alive_count;
+                    if (!p1_member) p1_member = &m;
+                }
+            }
+        }
+    } else {
+        if (!kr.members.empty()) p1_member = &kr.members[0];
+        if (kr.members.size() >= 2) p2_member = &kr.members[1];
+    }
+
+    const bool has_pair = (p1_member != nullptr && p2_member != nullptr);
+    const bool is_p1 = (!self_id.empty() && p1_member && p1_member->id == self_id);
+    const bool is_p2 = (!self_id.empty() && p2_member && p2_member->id == self_id);
 
     const float avail_cols_w = std::max(360.0f, total_w - gap * 2.0f);
     float arena_w = 360.0f;
@@ -257,11 +307,11 @@ void render_koth_view(
         chat_w = std::max(160.0f, avail_cols_w - arena_w - queue_w);
     }
 
-    // 1. ARENA (KING VS CHALLENGER + CONTROLS)
+    // 1. ARENA (KING VS CHALLENGER / TEAM A VS TEAM B + CONTROLS)
     ImGui::BeginChild("##KothArenaCol", ImVec2(arena_w, body_h), true);
     {
         const std::string gstem = std::filesystem::path(kr.game).stem().string();
-        ImGui::TextColored(theme.accent, "KING OF THE HILL");
+        ImGui::TextColored(theme.accent, "%s", kr.crew_mode ? "CREW BATTLE" : "KING OF THE HILL");
         ImGui::SameLine();
         ImGui::TextColored(theme.muted, "- %s (%df %s)", gstem.c_str(), kr.delay_frames, kr.mode.c_str());
         ImGui::Separator();
@@ -277,45 +327,93 @@ void render_koth_view(
         dl->AddRectFilled(a0, ImVec2(a0.x + iw, a0.y + ah), to_imu32(theme.card_bg), 8.0f);
         dl->AddRect(a0, ImVec2(a0.x + iw, a0.y + ah), kr.in_match ? to_imu32(theme.green) : to_imu32(theme.accent), 8.0f, 0, 1.8f);
 
-        const std::string p1_name = !kr.members.empty() ? kr.members[0].name : "-";
-        const std::string p2_name = (kr.members.size() >= 2) ? kr.members[1].name : tr(lang, "Waiting...", "Aguardando...", "Esperando...");
+        const std::string p1_name = p1_member ? p1_member->name : (kr.crew_mode ? tr(lang, "Eliminated", "Eliminado", "Eliminado") : "-");
+        const std::string p2_name = p2_member ? p2_member->name : tr(lang, "Waiting...", "Aguardando...", "Esperando...");
 
-        const char* king_lbl = tr(lang, "KING (P1)", "REI (P1)", "REY (P1)");
-        const char* chal_lbl = tr(lang, "CHALLENGER (P2)", "DESAFIANTE (P2)", "RETADOR (P2)");
+        const char* p1_lbl = kr.crew_mode ? tr(lang, "TEAM A (P1)", "TIME A (P1)", "EQUIPO A (P1)") : tr(lang, "KING (P1)", "REI (P1)", "REY (P1)");
+        const char* p2_lbl = kr.crew_mode ? tr(lang, "TEAM B (P2)", "TIME B (P2)", "EQUIPO B (P2)") : tr(lang, "CHALLENGER (P2)", "DESAFIANTE (P2)", "RETADOR (P2)");
+        const ImU32 p1_col = kr.crew_mode ? IM_COL32(96, 165, 250, 255) : IM_COL32(250, 204, 21, 255);
+        const ImU32 p2_col = kr.crew_mode ? IM_COL32(248, 113, 113, 255) : to_imu32(theme.accent);
         const ImVec2 vs_ts = ImGui::CalcTextSize("VS");
         const float mid_x = a0.x + iw * 0.5f;
         const float half_clip_pad = vs_ts.x * 0.5f + 8.0f;
 
         dl->PushClipRect(ImVec2(a0.x + 8.0f, a0.y + 4.0f), ImVec2(std::max(a0.x + 20.0f, mid_x - half_clip_pad), a0.y + ah - 4.0f), true);
-        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 8.0f), IM_COL32(250, 204, 21, 255), king_lbl);
-        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 12.0f + k_line_h), to_imu32(theme.text), p1_name.c_str());
-        char streak_buf[48];
-        std::snprintf(streak_buf, sizeof(streak_buf), "%s: %d", tr(lang, "Streak", "Sequência", "Racha"), kr.win_streak);
-        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 16.0f + k_line_h * 2.0f), to_imu32(theme.green), streak_buf);
+        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 8.0f), p1_col, p1_lbl);
+        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 12.0f + k_line_h), p1_member ? to_imu32(theme.text) : to_imu32(theme.muted), p1_name.c_str());
+        char sub_l[64];
+        if (kr.crew_mode) {
+            std::snprintf(sub_l, sizeof(sub_l), "%s: %d  (%d/%zu)", tr(lang, "Pts", "Pts", "Pts"), kr.team_a_wins, a_alive_count, team_a_members.size());
+        } else {
+            std::snprintf(sub_l, sizeof(sub_l), "%s: %d", tr(lang, "Streak", "Sequência", "Racha"), kr.win_streak);
+        }
+        dl->AddText(ImVec2(a0.x + 12.0f, a0.y + 16.0f + k_line_h * 2.0f), kr.crew_mode ? p1_col : to_imu32(theme.green), sub_l);
         dl->PopClipRect();
 
         dl->AddText(ImVec2(mid_x - vs_ts.x * 0.5f, a0.y + (ah - vs_ts.y) * 0.5f), to_imu32(theme.muted), "VS");
 
         dl->PushClipRect(ImVec2(mid_x + half_clip_pad, a0.y + 4.0f), ImVec2(a0.x + iw - 8.0f, a0.y + ah - 4.0f), true);
-        const ImVec2 cl_ts = ImGui::CalcTextSize(chal_lbl);
+        const ImVec2 cl_ts = ImGui::CalcTextSize(p2_lbl);
         const ImVec2 p2_ts = ImGui::CalcTextSize(p2_name.c_str());
-        dl->AddText(ImVec2(a0.x + iw - cl_ts.x - 12.0f, a0.y + 8.0f), to_imu32(theme.accent), chal_lbl);
+        dl->AddText(ImVec2(a0.x + iw - cl_ts.x - 12.0f, a0.y + 8.0f), p2_col, p2_lbl);
         dl->AddText(ImVec2(a0.x + iw - p2_ts.x - 12.0f, a0.y + 12.0f + k_line_h),
-            (kr.members.size() >= 2) ? to_imu32(theme.text) : to_imu32(theme.muted), p2_name.c_str());
+            p2_member ? to_imu32(theme.text) : to_imu32(theme.muted), p2_name.c_str());
         if (kr.in_match) {
             const char* live = tr(lang, "PLAYING LIVE", "JOGANDO AO VIVO", "JUGANDO EN VIVO");
             const ImVec2 lts = ImGui::CalcTextSize(live);
             dl->AddText(ImVec2(a0.x + iw - lts.x - 12.0f, a0.y + 16.0f + k_line_h * 2.0f), to_imu32(theme.green), live);
+        } else if (kr.crew_mode) {
+            char sub_r[64];
+            std::snprintf(sub_r, sizeof(sub_r), "%s: %d  (%d/%zu)", tr(lang, "Pts", "Pts", "Pts"), kr.team_b_wins, b_alive_count, team_b_members.size());
+            const ImVec2 rts = ImGui::CalcTextSize(sub_r);
+            dl->AddText(ImVec2(a0.x + iw - rts.x - 12.0f, a0.y + 16.0f + k_line_h * 2.0f), p2_col, sub_r);
         }
         dl->PopClipRect();
         ImGui::Dummy(ImVec2(iw, ah));
 
+        if (kr.crew_mode && !kr.crew_winner.empty()) {
+            ImGui::Spacing();
+            const bool a_won = (kr.crew_winner == "A");
+            ImGui::TextColored(a_won ? ImVec4(0.38f, 0.65f, 0.98f, 1.0f) : ImVec4(0.97f, 0.44f, 0.44f, 1.0f),
+                "%s %s %s",
+                a_won ? tr(lang, "TEAM A", "TIME A", "EQUIPO A") : tr(lang, "TEAM B", "TIME B", "EQUIPO B"),
+                tr(lang, "WINS THE CREW BATTLE!", "VENCEU A CREW BATTLE!", "¡GANÓ LA CREW BATTLE!"),
+                "");
+        }
+
         ImGui::Spacing();
+
+        // Crew team switch buttons
+        if (kr.crew_mode && !kr.in_match) {
+            const float hw = (iw - 6.0f) * 0.5f;
+            if (koth_button(
+                    "##KothJoinTeamA",
+                    tr(lang, "Team A", "Time A", "Equipo A"),
+                    ImVec2(hw, std::round(28.0f * ui_scale)),
+                    my_team == "A" ? ImVec4(0.18f, 0.36f, 0.62f, 1.0f) : theme.card_bg,
+                    IM_COL32(255, 255, 255, 255),
+                    theme,
+                    my_team == "A")) {
+                if (callbacks.on_koth_set_team) callbacks.on_koth_set_team("A");
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (koth_button(
+                    "##KothJoinTeamB",
+                    tr(lang, "Team B", "Time B", "Equipo B"),
+                    ImVec2(hw, std::round(28.0f * ui_scale)),
+                    my_team == "B" ? ImVec4(0.62f, 0.20f, 0.20f, 1.0f) : theme.card_bg,
+                    IM_COL32(255, 255, 255, 255),
+                    theme,
+                    my_team == "B")) {
+                if (callbacks.on_koth_set_team) callbacks.on_koth_set_team("B");
+            }
+            ImGui::Spacing();
+        }
 
         // Start match / Watch live buttons
         const float bh = std::round(34.0f * ui_scale);
         if ((is_host || is_p1) && !kr.in_match) {
-            const bool can_start = (kr.members.size() >= 2);
+            const bool can_start = has_pair;
             if (koth_button(
                     "##KothStartBtn",
                     tr(lang, "Start Match (P1 vs P2)", "Iniciar Partida (P1 vs P2)", "Iniciar Partida (P1 vs P2)"),
@@ -329,7 +427,7 @@ void render_koth_view(
             ImGui::Spacing();
         }
 
-        if (kr.in_match && !is_p1 && !is_p2 && kr.members.size() >= 2) {
+        if (kr.in_match && !is_p1 && !is_p2 && has_pair) {
             if (koth_button(
                     "##KothWatchBtn",
                     tr(lang, "Watch Live", "Assistir ao Vivo", "Ver en Vivo"),
@@ -339,10 +437,10 @@ void render_koth_view(
                     theme)) {
                 if (callbacks.on_watch_match) {
                     LiveMatch lm;
-                    lm.p1_name = kr.members[0].name;
-                    lm.p2_name = kr.members[1].name;
-                    lm.p1_country = kr.members[0].country;
-                    lm.p2_country = kr.members[1].country;
+                    lm.p1_name = p1_member->name;
+                    lm.p2_name = p2_member->name;
+                    lm.p1_country = p1_member->country;
+                    lm.p2_country = p2_member->country;
                     lm.emulator = kr.emulator;
                     lm.game = kr.game;
                     callbacks.on_watch_match(lm);
@@ -352,7 +450,7 @@ void render_koth_view(
         }
 
         // Result reporting (mutual confirmation for P1/P2)
-        if (kr.members.size() >= 2 && (is_p1 || is_p2)) {
+        if (has_pair && (is_p1 || is_p2)) {
             ImGui::TextColored(theme.sub, "%s", tr(lang, "REPORT MATCH RESULT", "REPORTAR RESULTADO", "REPORTAR RESULTADO"));
             const float hw = (iw - 6.0f) * 0.5f;
             const std::string my_side = is_p1 ? "P1" : "P2";
@@ -373,7 +471,7 @@ void render_koth_view(
         }
 
         // Host override buttons (resolve disputes or AFK)
-        if (is_host && kr.members.size() >= 2) {
+        if (is_host && has_pair) {
             ImGui::TextColored(theme.sub, "%s", tr(lang, "HOST OVERRIDE", "DECISÃO DO HOST", "DECISIÓN DEL HOST"));
             const float hw = (iw - 6.0f) * 0.5f;
             if (koth_button("##KothHostP1", tr(lang, "P1 Won", "P1 Venceu", "P1 Ganó"), ImVec2(hw, std::round(26.0f * ui_scale)), theme.card_bg, to_imu32(theme.accent), theme)) {
@@ -390,15 +488,28 @@ void render_koth_view(
         ImGui::Spacing();
 
         const float hw = (iw - 6.0f) * 0.5f;
-        if (koth_button(
-                "##KothSkipBtn",
-                tr(lang, "Skip Turn", "Ir pro Fim", "Ir al Final"),
-                ImVec2(hw, std::round(28.0f * ui_scale)),
-                theme.card_bg,
-                to_imu32(theme.text),
-                theme,
-                kr.in_match || kr.members.size() <= 1)) {
-            if (callbacks.on_koth_skip) callbacks.on_koth_skip();
+        if (kr.crew_mode) {
+            if (koth_button(
+                    "##KothCrewResetBtn",
+                    tr(lang, "Reset Crew", "Resetar Times", "Reiniciar"),
+                    ImVec2(hw, std::round(28.0f * ui_scale)),
+                    theme.card_bg,
+                    to_imu32(theme.text),
+                    theme,
+                    !is_host || kr.in_match)) {
+                if (callbacks.on_koth_crew_reset) callbacks.on_koth_crew_reset();
+            }
+        } else {
+            if (koth_button(
+                    "##KothSkipBtn",
+                    tr(lang, "Skip Turn", "Ir pro Fim", "Ir al Final"),
+                    ImVec2(hw, std::round(28.0f * ui_scale)),
+                    theme.card_bg,
+                    to_imu32(theme.text),
+                    theme,
+                    kr.in_match || kr.members.size() <= 1)) {
+                if (callbacks.on_koth_skip) callbacks.on_koth_skip();
+            }
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (koth_button(
@@ -415,49 +526,101 @@ void render_koth_view(
 
     ImGui::SameLine(0.0f, gap);
 
-    // 2. QUEUE ORDER
+    // 2. QUEUE ORDER / CREW ROSTERS
     ImGui::BeginChild("##KothQueueCol", ImVec2(queue_w, body_h), true);
     {
-        ImGui::TextColored(theme.accent, "%s (%zu/%d)",
-            tr(lang, "QUEUE", "FILA", "COLA"), kr.members.size(), kr.max_players);
-        ImGui::Separator();
+        if (kr.crew_mode) {
+            ImGui::TextColored(theme.accent, "%s (%zu/%d)",
+                tr(lang, "CREW ROSTERS", "TIMES", "EQUIPOS"), kr.members.size(), kr.max_players);
+            ImGui::Separator();
 
-        ImGui::BeginChild("##KothQueueScroll", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
-        for (size_t i = 0; i < kr.members.size(); ++i) {
-            const auto& m = kr.members[i];
-            const float rw = ImGui::GetContentRegionAvail().x;
-            const float rh = std::round(40.0f * ui_scale);
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            const bool is_me = (!self_id.empty() && m.id == self_id);
+            ImGui::BeginChild("##KothQueueScroll", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
+            auto render_team_list = [&](const char* title, ImU32 color, const std::vector<const KothMember*>& members, const KothMember* active_m) {
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s (%zu)", title, members.size());
+                if (members.empty()) {
+                    ImGui::TextColored(theme.muted, "  -");
+                }
+                for (size_t i = 0; i < members.size(); ++i) {
+                    const auto& m = *members[i];
+                    const float rw = ImGui::GetContentRegionAvail().x;
+                    const float rh = std::round(36.0f * ui_scale);
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    const bool is_me = (!self_id.empty() && m.id == self_id);
+                    const bool is_active = (active_m && active_m->id == m.id);
 
-            dl->AddRectFilled(p0, ImVec2(p0.x + rw, p0.y + rh),
-                is_me ? to_imu32(theme.sel_bg) : to_imu32(theme.card_bg), 7.0f);
-            dl->AddRect(p0, ImVec2(p0.x + rw, p0.y + rh),
-                i == 0 ? IM_COL32(250, 204, 21, 255) : (i == 1 ? to_imu32(theme.accent) : to_imu32(theme.border)), 7.0f);
+                    dl->AddRectFilled(p0, ImVec2(p0.x + rw, p0.y + rh),
+                        is_me ? to_imu32(theme.sel_bg) : to_imu32(theme.card_bg), 7.0f);
+                    dl->AddRect(p0, ImVec2(p0.x + rw, p0.y + rh),
+                        is_active ? color : to_imu32(theme.border), 7.0f);
 
-            char pos_buf[16];
-            std::snprintf(pos_buf, sizeof(pos_buf), "#%zu", i + 1);
-            dl->AddText(ImVec2(p0.x + 8.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f),
-                i == 0 ? IM_COL32(250, 204, 21, 255) : to_imu32(theme.sub), pos_buf);
+                    draw_country_flag(dl, atlas, ImVec2(p0.x + 10.0f, p0.y + (rh - 12.0f) * 0.5f), ImVec2(18.0f, 12.0f), m.country, theme);
 
-            draw_country_flag(dl, atlas, ImVec2(p0.x + 34.0f, p0.y + (rh - 12.0f) * 0.5f), ImVec2(18.0f, 12.0f), m.country, theme);
+                    const char* badge = m.eliminated
+                        ? "KO"
+                        : (is_active ? tr(lang, "ACTIVE", "ATIVO", "ACTIVO") : "");
+                    const ImVec2 bts = ImGui::CalcTextSize(badge);
+                    const float name_max_x = (badge[0] != '\0') ? (p0.x + rw - bts.x - 16.0f) : (p0.x + rw - 10.0f);
+                    dl->PushClipRect(ImVec2(p0.x + 32.0f, p0.y + 2.0f), ImVec2(std::max(p0.x + 48.0f, name_max_x), p0.y + rh - 2.0f), true);
+                    dl->AddText(ImVec2(p0.x + 34.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f),
+                        m.eliminated ? to_imu32(theme.muted) : to_imu32(theme.text), m.name.c_str());
+                    dl->PopClipRect();
+                    if (badge[0] != '\0') {
+                        dl->AddText(ImVec2(p0.x + rw - bts.x - 10.0f, p0.y + (rh - bts.y) * 0.5f),
+                            m.eliminated ? to_imu32(theme.red) : color, badge);
+                    }
+                    ImGui::Dummy(ImVec2(rw, rh));
+                }
+                ImGui::Spacing();
+            };
 
-            const char* role_tag = (i == 0)
-                ? tr(lang, "KING", "REI", "REY")
-                : (i == 1 ? tr(lang, "NEXT", "DESAFIANTE", "RETADOR") : "");
-            const ImVec2 rts = ImGui::CalcTextSize(role_tag);
-            const float name_max_x = (role_tag[0] != '\0') ? (p0.x + rw - rts.x - 16.0f) : (p0.x + rw - 10.0f);
-            dl->PushClipRect(ImVec2(p0.x + 56.0f, p0.y + 2.0f), ImVec2(std::max(p0.x + 68.0f, name_max_x), p0.y + rh - 2.0f), true);
-            dl->AddText(ImVec2(p0.x + 58.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f), to_imu32(theme.text), m.name.c_str());
-            dl->PopClipRect();
-            if (role_tag[0] != '\0') {
-                dl->AddText(ImVec2(p0.x + rw - rts.x - 10.0f, p0.y + (rh - rts.y) * 0.5f),
-                    i == 0 ? IM_COL32(250, 204, 21, 255) : to_imu32(theme.accent), role_tag);
+            render_team_list(tr(lang, "TEAM A", "TIME A", "EQUIPO A"), IM_COL32(96, 165, 250, 255), team_a_members, p1_member);
+            ImGui::Separator();
+            ImGui::Spacing();
+            render_team_list(tr(lang, "TEAM B", "TIME B", "EQUIPO B"), IM_COL32(248, 113, 113, 255), team_b_members, p2_member);
+            ImGui::EndChild();
+        } else {
+            ImGui::TextColored(theme.accent, "%s (%zu/%d)",
+                tr(lang, "QUEUE", "FILA", "COLA"), kr.members.size(), kr.max_players);
+            ImGui::Separator();
+
+            ImGui::BeginChild("##KothQueueScroll", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
+            for (size_t i = 0; i < kr.members.size(); ++i) {
+                const auto& m = kr.members[i];
+                const float rw = ImGui::GetContentRegionAvail().x;
+                const float rh = std::round(40.0f * ui_scale);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                const bool is_me = (!self_id.empty() && m.id == self_id);
+
+                dl->AddRectFilled(p0, ImVec2(p0.x + rw, p0.y + rh),
+                    is_me ? to_imu32(theme.sel_bg) : to_imu32(theme.card_bg), 7.0f);
+                dl->AddRect(p0, ImVec2(p0.x + rw, p0.y + rh),
+                    i == 0 ? IM_COL32(250, 204, 21, 255) : (i == 1 ? to_imu32(theme.accent) : to_imu32(theme.border)), 7.0f);
+
+                char pos_buf[16];
+                std::snprintf(pos_buf, sizeof(pos_buf), "#%zu", i + 1);
+                dl->AddText(ImVec2(p0.x + 8.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f),
+                    i == 0 ? IM_COL32(250, 204, 21, 255) : to_imu32(theme.sub), pos_buf);
+
+                draw_country_flag(dl, atlas, ImVec2(p0.x + 34.0f, p0.y + (rh - 12.0f) * 0.5f), ImVec2(18.0f, 12.0f), m.country, theme);
+
+                const char* role_tag = (i == 0)
+                    ? tr(lang, "KING", "REI", "REY")
+                    : (i == 1 ? tr(lang, "NEXT", "DESAFIANTE", "RETADOR") : "");
+                const ImVec2 rts = ImGui::CalcTextSize(role_tag);
+                const float name_max_x = (role_tag[0] != '\0') ? (p0.x + rw - rts.x - 16.0f) : (p0.x + rw - 10.0f);
+                dl->PushClipRect(ImVec2(p0.x + 56.0f, p0.y + 2.0f), ImVec2(std::max(p0.x + 68.0f, name_max_x), p0.y + rh - 2.0f), true);
+                dl->AddText(ImVec2(p0.x + 58.0f, p0.y + (rh - ImGui::GetTextLineHeight()) * 0.5f), to_imu32(theme.text), m.name.c_str());
+                dl->PopClipRect();
+                if (role_tag[0] != '\0') {
+                    dl->AddText(ImVec2(p0.x + rw - rts.x - 10.0f, p0.y + (rh - rts.y) * 0.5f),
+                        i == 0 ? IM_COL32(250, 204, 21, 255) : to_imu32(theme.accent), role_tag);
+                }
+                ImGui::Dummy(ImVec2(rw, rh));
             }
-            ImGui::Dummy(ImVec2(rw, rh));
+            ImGui::EndChild();
         }
-        ImGui::EndChild();
     }
     ImGui::EndChild();
 

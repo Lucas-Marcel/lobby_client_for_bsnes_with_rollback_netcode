@@ -232,14 +232,19 @@ class RollbackLobbyServer:
         self.relays: Dict[str, dict] = {}
         self.live_streams: Dict[str, dict] = {}
         self.koth_rooms: Dict[str, dict] = {}
+        self.tournaments: Dict[str, dict] = {}
         self.channel_history: Dict[str, List[dict]] = {}
         self.speedruns_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speedruns.json")
         self.speedruns: List[dict] = self._load_speedruns()
+        self.match_stats_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "match_stats.json")
+        self.match_stats: dict = self._load_match_stats()
+        self.featured_event_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "featured_event.json")
         self.active_matches: List[dict] = []
         self.endpoint_to_match: Dict[Tuple[str, int], Tuple[dict, str]] = {}
         self.public_ip = detect_public_ip()
         self._next_id = 1
         self._next_koth_id = 1
+        self._next_tourney_id = 1
         self._next_match_id = 1
         self._fast_relay = None
         self._load_fast_relay()
@@ -273,6 +278,252 @@ class RollbackLobbyServer:
 
     async def broadcast_speedrun_board(self, room: str):
         await self.broadcast_room(room, self._speedrun_board_payload())
+
+    def _load_match_stats(self) -> dict:
+        default_data = {"overall": {}, "games": {}, "history": []}
+        try:
+            if os.path.isfile(self.match_stats_path):
+                with open(self.match_stats_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    data.setdefault("overall", {})
+                    data.setdefault("games", {})
+                    data.setdefault("history", [])
+                    return data
+        except Exception as e:
+            logger.warning(f"Failed to load match_stats.json: {e}")
+        return default_data
+
+    def _save_match_stats(self):
+        try:
+            tmp = self.match_stats_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.match_stats, f, separators=(",", ":"))
+            os.replace(tmp, self.match_stats_path)
+        except Exception as e:
+            logger.warning(f"Failed to save match_stats.json: {e}")
+
+    def _record_match_result_sync(self, game: str, winner: str, loser: str, mode: str = "ONLINE") -> bool:
+        game = (game or "").strip()[:120]
+        winner = (winner or "").strip()[:32]
+        loser = (loser or "").strip()[:32]
+        mode = (mode or "ONLINE").strip().upper()[:16]
+        if not winner or not loser or winner.lower() == loser.lower():
+            return False
+
+        def _bump(bucket: dict, name: str, won: bool):
+            key = name.lower()
+            rec = bucket.get(key)
+            if not isinstance(rec, dict):
+                rec = {"name": name, "wins": 0, "losses": 0, "streak": 0, "best_streak": 0}
+                bucket[key] = rec
+            rec["name"] = name
+            if won:
+                rec["wins"] = int(rec.get("wins", 0)) + 1
+                rec["streak"] = int(rec.get("streak", 0)) + 1
+                if rec["streak"] > int(rec.get("best_streak", 0)):
+                    rec["best_streak"] = rec["streak"]
+            else:
+                rec["losses"] = int(rec.get("losses", 0)) + 1
+                rec["streak"] = 0
+
+        overall = self.match_stats.setdefault("overall", {})
+        _bump(overall, winner, True)
+        _bump(overall, loser, False)
+
+        if game:
+            games = self.match_stats.setdefault("games", {})
+            g_bucket = games.setdefault(game, {})
+            _bump(g_bucket, winner, True)
+            _bump(g_bucket, loser, False)
+
+        history = self.match_stats.setdefault("history", [])
+        history.insert(0, {
+            "timestamp": time.strftime("%Y-%m-%d %H:%M"),
+            "game": game or "SNES",
+            "winner": winner,
+            "loser": loser,
+            "mode": mode,
+        })
+        if len(history) > 100:
+            del history[100:]
+        self._save_match_stats()
+        return True
+
+    def _rankings_payload(self) -> dict:
+        def _sort_entries(bucket: dict) -> List[dict]:
+            items = list(bucket.values()) if isinstance(bucket, dict) else []
+            items.sort(key=lambda r: (
+                -int(r.get("wins", 0)),
+                int(r.get("losses", 0)),
+                -int(r.get("best_streak", 0)),
+                str(r.get("name", "")).lower(),
+            ))
+            return items[:100]
+
+        games_out = {}
+        for gname, gbucket in (self.match_stats.get("games", {}) or {}).items():
+            games_out[gname] = _sort_entries(gbucket)[:50]
+        return {
+            "type": "RANKINGS_DATA",
+            "overall": _sort_entries(self.match_stats.get("overall", {})),
+            "games": games_out,
+            "history": (self.match_stats.get("history", []) or [])[:50],
+        }
+
+    async def broadcast_rankings(self, room: str):
+        await self.broadcast_room(room, self._rankings_payload())
+
+    def _featured_event_payload(self) -> dict:
+        try:
+            if os.path.isfile(self.featured_event_path):
+                with open(self.featured_event_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("game"):
+                    return {
+                        "type": "FEATURED_EVENT",
+                        "active": bool(data.get("active", True)),
+                        "title": str(data.get("title", "Jogo em Destaque"))[:64],
+                        "game": str(data.get("game", ""))[:120],
+                        "mode": str(data.get("mode", "KOTH")).upper()[:24],
+                        "schedule": str(data.get("schedule", ""))[:64],
+                        "note": str(data.get("note", ""))[:140],
+                    }
+        except Exception as e:
+            logger.warning(f"Failed to load featured_event.json: {e}")
+
+        # Default automatic weekly rotation so the arena always has a focus game
+        rotation = [
+            {"title": "Arena KOTH", "game": "Ultimate Mortal Kombat 3", "mode": "KOTH", "schedule": "Seg - 20:00 BRT", "note": "Rei da Colina aberto para todos!"},
+            {"title": "Noite do Co-op", "game": "Goof Troop", "mode": "COOP", "schedule": "Ter - 20:00 BRT", "note": "Chame um amigo no chat de voz!"},
+            {"title": "Clássico de Corrida", "game": "Top Gear", "mode": "VERSUS", "schedule": "Qua - 20:00 BRT", "note": "Desafie no 1x1 ou Speedrun!"},
+            {"title": "Faroeste Arcade", "game": "Sunset Riders", "mode": "COOP", "schedule": "Qui - 20:00 BRT", "note": "Bora zerar em dupla com voz!"},
+            {"title": "Sexta do KOTH", "game": "Super Street Fighter II", "mode": "KOTH", "schedule": "Sex - 20:00 BRT", "note": "Fila aberta - quem ganha fica!"},
+            {"title": "Desafio Speedrun", "game": "Super Mario World", "mode": "SPEEDRUN", "schedule": "Sáb - 19:00 BRT", "note": "Registre seu melhor tempo no ranking!"},
+            {"title": "Domingo Traduzidas", "game": "Super Bomberman", "mode": "TRANSLATED", "schedule": "Dom - 18:00 BRT", "note": "Explore a aba Traduzidas com a galera!"},
+        ]
+        ev = rotation[time.localtime().tm_wday % len(rotation)]
+        return {"type": "FEATURED_EVENT", "active": True, **ev}
+
+    def _find_client_by_name(self, room: str, target_name: str) -> Optional[ClientSession]:
+        want = (target_name or "").strip().lower()
+        if not want:
+            return None
+        for cid in list(self.rooms.get(room, ())):
+            s = self.clients.get(cid)
+            if s and not s.is_relay_node and s.name.lower() == want:
+                return s
+        return None
+
+    def _tourney_list_payload(self, room: str) -> dict:
+        out = []
+        for t in self.tournaments.values():
+            if t.get("lobby_room") != room:
+                continue
+            out.append({
+                "id": t["id"],
+                "name": t["name"],
+                "host_name": t["host_name"],
+                "game": t["game"],
+                "mode": t["mode"],
+                "delay": t["delay"],
+                "max_players": t["max_players"],
+                "count": len(t["players"]),
+                "status": t["status"],
+                "champion": t.get("champion", ""),
+            })
+        return {"type": "TOURNEY_LIST", "tournaments": out}
+
+    def _tourney_state_payload(self, t: dict) -> dict:
+        return {
+            "type": "TOURNEY_STATE",
+            "active": True,
+            "id": t["id"],
+            "name": t["name"],
+            "host_id": t["host_id"],
+            "host_name": t["host_name"],
+            "game": t["game"],
+            "mode": t["mode"],
+            "delay": t["delay"],
+            "max_players": t["max_players"],
+            "status": t["status"],
+            "champion": t.get("champion", ""),
+            "players": list(t["players"]),
+            "matches": t["matches"],
+        }
+
+    async def broadcast_tourney_list(self, room: str):
+        await self.broadcast_room(room, self._tourney_list_payload(room))
+
+    async def broadcast_tourney_state(self, t: dict):
+        payload = self._tourney_state_payload(t)
+        sent_cids = set()
+        for cname in list(t.get("players", [])) + [t.get("host_name", "")]:
+            s = self._find_client_by_name(t["lobby_room"], cname)
+            if s and s.client_id not in sent_cids:
+                sent_cids.add(s.client_id)
+                await s.send(payload)
+
+    def _find_tourney_for_session(self, session: ClientSession) -> Optional[dict]:
+        for t in self.tournaments.values():
+            if t.get("lobby_room") == session.room and (
+                t.get("host_id") == session.client_id or session.name in t.get("players", [])
+            ):
+                return t
+        return None
+
+    def _build_bracket(self, players: List[str]) -> List[dict]:
+        import random
+        shuffled = list(players)
+        random.shuffle(shuffled)
+        size = 2
+        while size < len(shuffled):
+            size *= 2
+        while len(shuffled) < size:
+            shuffled.append("BYE")
+        matches: List[dict] = []
+        round_idx = 0
+        count = size // 2
+        while count >= 1:
+            for m_idx in range(count):
+                p1 = ""
+                p2 = ""
+                winner = ""
+                if round_idx == 0:
+                    p1 = shuffled[m_idx * 2]
+                    p2 = shuffled[m_idx * 2 + 1]
+                    if p1 == "BYE" and p2 != "BYE":
+                        winner = p2
+                    elif p2 == "BYE" and p1 != "BYE":
+                        winner = p1
+                    elif p1 == "BYE" and p2 == "BYE":
+                        winner = "BYE"
+                matches.append({
+                    "round_idx": round_idx,
+                    "match_idx": m_idx,
+                    "p1": p1,
+                    "p2": p2,
+                    "winner": winner,
+                    "in_progress": False,
+                })
+            round_idx += 1
+            count //= 2
+        # Propagate round-0 BYE winners into round 1
+        for m in list(matches):
+            if m["round_idx"] == 0 and m["winner"]:
+                self._advance_bracket_winner(matches, 0, m["match_idx"], m["winner"])
+        return matches
+
+    def _advance_bracket_winner(self, matches: List[dict], round_idx: int, match_idx: int, winner: str):
+        next_r = round_idx + 1
+        next_m = match_idx // 2
+        for m in matches:
+            if m["round_idx"] == next_r and m["match_idx"] == next_m:
+                if match_idx % 2 == 0:
+                    m["p1"] = winner
+                else:
+                    m["p2"] = winner
+                break
 
     def _load_fast_relay(self):
         so_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay_fast.so")
@@ -453,6 +704,32 @@ class RollbackLobbyServer:
         await self.broadcast_open_hosts(session.room)
         await self.broadcast_player_list(session.room)
 
+    def _koth_get_match_pair(self, kr: dict):
+        valid_q = [cid for cid in kr["queue"] if cid in self.clients]
+        kr["queue"] = valid_q
+        if kr.get("crew_mode"):
+            teams = kr.setdefault("teams", {})
+            elim = kr.setdefault("eliminated", set())
+            a_alive = [cid for cid in valid_q if teams.get(cid, "A") == "A" and cid not in elim]
+            b_alive = [cid for cid in valid_q if teams.get(cid, "A") == "B" and cid not in elim]
+            p1_id = a_alive[0] if a_alive else None
+            p2_id = b_alive[0] if b_alive else None
+            return p1_id, p2_id
+        p1_id = valid_q[0] if len(valid_q) >= 1 else None
+        p2_id = valid_q[1] if len(valid_q) >= 2 else None
+        return p1_id, p2_id
+
+    def _koth_assign_team(self, kr: dict, client_id: str, preferred: str = "") -> str:
+        teams = kr.setdefault("teams", {})
+        if preferred in ("A", "B"):
+            teams[client_id] = preferred
+            return preferred
+        a_count = sum(1 for cid in kr["queue"] if cid in self.clients and cid != client_id and teams.get(cid, "A") == "A")
+        b_count = sum(1 for cid in kr["queue"] if cid in self.clients and cid != client_id and teams.get(cid, "A") == "B")
+        team = "A" if a_count <= b_count else "B"
+        teams[client_id] = team
+        return team
+
     async def broadcast_koth_rooms(self, lobby_room: str):
         items = []
         for kid, kr in self.koth_rooms.items():
@@ -463,7 +740,8 @@ class RollbackLobbyServer:
             if not valid_q:
                 continue
             host_s = self.clients.get(kr["host_id"])
-            king_s = self.clients.get(valid_q[0])
+            p1_id, _ = self._koth_get_match_pair(kr)
+            king_s = self.clients.get(p1_id) if p1_id else self.clients.get(valid_q[0])
             items.append({
                 "id": kid,
                 "host_id": kr["host_id"],
@@ -478,12 +756,20 @@ class RollbackLobbyServer:
                 "win_streak": kr["win_streak"],
                 "in_match": kr["in_match"],
                 "rom_hash": kr["rom_hash"],
+                "crew_mode": bool(kr.get("crew_mode", False)),
+                "team_a_wins": int(kr.get("team_a_wins", 0)),
+                "team_b_wins": int(kr.get("team_b_wins", 0)),
+                "crew_winner": str(kr.get("crew_winner", "")),
             })
         await self.broadcast_room(lobby_room, {"type": "KOTH_ROOMS", "rooms": items})
 
     async def broadcast_koth_state(self, kr: dict):
         valid_q = [cid for cid in kr["queue"] if cid in self.clients]
         kr["queue"] = valid_q
+        crew_mode = bool(kr.get("crew_mode", False))
+        teams = kr.setdefault("teams", {})
+        elim = kr.setdefault("eliminated", set())
+        elim.intersection_update(valid_q)
         members = []
         for cid in valid_q:
             s = self.clients[cid]
@@ -494,9 +780,12 @@ class RollbackLobbyServer:
                 "avatar": s.avatar,
                 "ping_ms": s.ping_ms,
                 "status": s.status,
+                "team": teams.get(cid, "A") if crew_mode else "",
+                "eliminated": (cid in elim) if crew_mode else False,
             })
-        p1_rep = kr["reports"].get(valid_q[0], "") if len(valid_q) >= 1 else ""
-        p2_rep = kr["reports"].get(valid_q[1], "") if len(valid_q) >= 2 else ""
+        p1_id, p2_id = self._koth_get_match_pair(kr)
+        p1_rep = kr["reports"].get(p1_id, "") if p1_id else ""
+        p2_rep = kr["reports"].get(p2_id, "") if p2_id else ""
         payload = {
             "type": "KOTH_STATE",
             "active": True,
@@ -513,6 +802,10 @@ class RollbackLobbyServer:
             "p1_report": p1_rep,
             "p2_report": p2_rep,
             "members": members,
+            "crew_mode": crew_mode,
+            "team_a_wins": int(kr.get("team_a_wins", 0)),
+            "team_b_wins": int(kr.get("team_b_wins", 0)),
+            "crew_winner": str(kr.get("crew_winner", "")),
         }
         for cid in valid_q:
             s = self.clients.get(cid)
@@ -534,6 +827,47 @@ class RollbackLobbyServer:
     async def apply_koth_result(self, kr: dict, winner: str, reason: str):
         valid_q = [cid for cid in kr["queue"] if cid in self.clients]
         kr["queue"] = valid_q
+        if kr.get("crew_mode"):
+            p1_id, p2_id = self._koth_get_match_pair(kr)
+            if not p1_id or not p2_id:
+                kr["in_match"] = False
+                kr["reports"].clear()
+                await self.broadcast_koth_state(kr)
+                await self.broadcast_koth_rooms(kr["lobby_room"])
+                return
+            p1 = self.clients.get(p1_id)
+            p2 = self.clients.get(p2_id)
+            elim = kr.setdefault("eliminated", set())
+            teams = kr.setdefault("teams", {})
+            if winner == "P1":
+                kr["team_a_wins"] = int(kr.get("team_a_wins", 0)) + 1
+                elim.add(p2_id)
+                msg = f"{reason}: {p1.name if p1 else 'P1'} (Team A) eliminated {p2.name if p2 else 'P2'} (Team B)!"
+                if p1 and p2:
+                    await asyncio.to_thread(self._record_match_result_sync, kr.get("game", ""), p1.name, p2.name, "CREW")
+                    await self.broadcast_rankings(kr["lobby_room"])
+            else:
+                kr["team_b_wins"] = int(kr.get("team_b_wins", 0)) + 1
+                elim.add(p1_id)
+                msg = f"{reason}: {p2.name if p2 else 'P2'} (Team B) eliminated {p1.name if p1 else 'P1'} (Team A)!"
+                if p1 and p2:
+                    await asyncio.to_thread(self._record_match_result_sync, kr.get("game", ""), p2.name, p1.name, "CREW")
+                    await self.broadcast_rankings(kr["lobby_room"])
+            a_alive = [cid for cid in valid_q if teams.get(cid, "A") == "A" and cid not in elim]
+            b_alive = [cid for cid in valid_q if teams.get(cid, "A") == "B" and cid not in elim]
+            if not b_alive and a_alive:
+                kr["crew_winner"] = "A"
+                msg += " TEAM A wins the Crew Battle!"
+            elif not a_alive and b_alive:
+                kr["crew_winner"] = "B"
+                msg += " TEAM B wins the Crew Battle!"
+            kr["in_match"] = False
+            kr["reports"].clear()
+            await self.broadcast_koth_state(kr)
+            await self.broadcast_koth_rooms(kr["lobby_room"])
+            await self.broadcast_koth_chat(kr, "System", msg, True)
+            return
+
         if len(valid_q) < 2:
             kr["in_match"] = False
             kr["reports"].clear()
@@ -547,10 +881,16 @@ class RollbackLobbyServer:
             kr["win_streak"] = int(kr.get("win_streak", 0)) + 1
             kr["queue"].append(kr["queue"].pop(1))  # loser (P2) goes to back
             msg = f"{reason}: {p1.name if p1 else 'P1'} stays King ({kr['win_streak']} streak)! {p2.name if p2 else 'P2'} moved to back of queue."
+            if p1 and p2:
+                await asyncio.to_thread(self._record_match_result_sync, kr.get("game", ""), p1.name, p2.name, "KOTH")
+                await self.broadcast_rankings(kr["lobby_room"])
         else:
             kr["win_streak"] = 1
             kr["queue"].append(kr["queue"].pop(0))  # loser (P1) goes to back; P2 becomes new King
             msg = f"{reason}: {p2.name if p2 else 'P2'} is the new King! {p1.name if p1 else 'P1'} moved to back of queue."
+            if p1 and p2:
+                await asyncio.to_thread(self._record_match_result_sync, kr.get("game", ""), p2.name, p1.name, "KOTH")
+                await self.broadcast_rankings(kr["lobby_room"])
         kr["in_match"] = False
         kr["reports"].clear()
         await self.broadcast_koth_state(kr)
@@ -566,11 +906,15 @@ class RollbackLobbyServer:
         kr = self.koth_rooms.get(kid)
         if not kr:
             return
+        p1_before, p2_before = self._koth_get_match_pair(kr)
         if session.client_id in kr["queue"]:
-            was_front = (kr["queue"][0] == session.client_id)
+            was_front = (session.client_id in (p1_before, p2_before)) if kr.get("crew_mode") else (kr["queue"][0] == session.client_id)
             kr["queue"].remove(session.client_id)
+            kr.get("teams", {}).pop(session.client_id, None)
+            kr.get("eliminated", set()).discard(session.client_id)
             if was_front:
-                kr["win_streak"] = 0
+                if not kr.get("crew_mode"):
+                    kr["win_streak"] = 0
                 kr["in_match"] = False
                 kr["reports"].clear()
             elif len(kr["queue"]) < 2:
@@ -818,6 +1162,9 @@ class RollbackLobbyServer:
             await self.broadcast_live_matches(session.room)
             await self.broadcast_koth_rooms(session.room)
             await session.send(self._speedrun_board_payload())
+            await session.send(self._featured_event_payload())
+            await session.send(self._rankings_payload())
+            await session.send(self._tourney_list_payload(session.room))
 
         elif mtype == "STATUS":
             if not (session.hosting_game or session.room_partner_id or session.status == "PLAYING"):
@@ -1126,6 +1473,7 @@ class RollbackLobbyServer:
             mode_val = str(msg.get("mode", "P2P")).upper()
             if mode_val not in ("P2P", "RELAY"):
                 mode_val = "P2P"
+            crew_mode = bool(msg.get("crew_mode", False))
             kr = {
                 "id": kid,
                 "lobby_room": session.room,
@@ -1140,12 +1488,19 @@ class RollbackLobbyServer:
                 "win_streak": 0,
                 "in_match": False,
                 "reports": {},
+                "crew_mode": crew_mode,
+                "teams": {session.client_id: "A"} if crew_mode else {},
+                "eliminated": set(),
+                "team_a_wins": 0,
+                "team_b_wins": 0,
+                "crew_winner": "",
             }
             self.koth_rooms[kid] = kr
             session.koth_room_id = kid
             await self.broadcast_koth_state(kr)
             await self.broadcast_koth_rooms(session.room)
-            await self.broadcast_koth_chat(kr, "System", f"{session.name} opened a King of the Hill room for {game}.", True)
+            room_kind = "Crew Battle (A vs B)" if crew_mode else "King of the Hill"
+            await self.broadcast_koth_chat(kr, "System", f"{session.name} opened a {room_kind} room for {game}.", True)
 
         elif mtype == "KOTH_JOIN":
             kid = str(msg.get("room_id", "")).strip()
@@ -1165,9 +1520,44 @@ class RollbackLobbyServer:
                 await self.leave_match_room(session, "joined a KOTH room.")
             kr["queue"].append(session.client_id)
             session.koth_room_id = kid
+            if kr.get("crew_mode"):
+                assigned = self._koth_assign_team(kr, session.client_id, str(msg.get("team", "")).upper())
+                join_msg = f"{session.name} joined Team {assigned}."
+            else:
+                join_msg = f"{session.name} joined the queue (#{len(kr['queue'])})."
             await self.broadcast_koth_state(kr)
             await self.broadcast_koth_rooms(kr["lobby_room"])
-            await self.broadcast_koth_chat(kr, "System", f"{session.name} joined the queue (#{len(kr['queue'])}).", True)
+            await self.broadcast_koth_chat(kr, "System", join_msg, True)
+
+        elif mtype == "KOTH_SET_TEAM":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            if kr and kr.get("crew_mode") and not kr["in_match"]:
+                new_team = str(msg.get("team", "")).upper()
+                target_id = str(msg.get("target_id", "")).strip() or session.client_id
+                if new_team in ("A", "B") and target_id in kr["queue"]:
+                    if target_id == session.client_id or session.client_id == kr["host_id"]:
+                        kr.setdefault("teams", {})[target_id] = new_team
+                        kr.setdefault("eliminated", set()).discard(target_id)
+                        kr["crew_winner"] = ""
+                        t_sess = self.clients.get(target_id)
+                        await self.broadcast_koth_state(kr)
+                        await self.broadcast_koth_rooms(kr["lobby_room"])
+                        await self.broadcast_koth_chat(
+                            kr, "System",
+                            f"{t_sess.name if t_sess else 'Player'} switched to Team {new_team}.", True
+                        )
+
+        elif mtype == "KOTH_CREW_RESET":
+            kr = self.koth_rooms.get(session.koth_room_id)
+            if kr and kr.get("crew_mode") and not kr["in_match"] and session.client_id == kr["host_id"]:
+                kr["eliminated"] = set()
+                kr["team_a_wins"] = 0
+                kr["team_b_wins"] = 0
+                kr["crew_winner"] = ""
+                kr["reports"].clear()
+                await self.broadcast_koth_state(kr)
+                await self.broadcast_koth_rooms(kr["lobby_room"])
+                await self.broadcast_koth_chat(kr, "System", f"{session.name} reset the Crew Battle! All players revived.", True)
 
         elif mtype == "KOTH_LEAVE":
             await self.leave_koth_room(session, "left the KOTH room.")
@@ -1177,7 +1567,7 @@ class RollbackLobbyServer:
             if kr and not kr["in_match"] and session.client_id in kr["queue"] and len(kr["queue"]) > 1:
                 idx = kr["queue"].index(session.client_id)
                 kr["queue"].append(kr["queue"].pop(idx))
-                if idx == 0:
+                if idx == 0 and not kr.get("crew_mode"):
                     kr["win_streak"] = 0
                 kr["reports"].clear()
                 await self.broadcast_koth_state(kr)
@@ -1194,10 +1584,13 @@ class RollbackLobbyServer:
             kr = self.koth_rooms.get(session.koth_room_id)
             if not kr or kr["in_match"] or len(kr["queue"]) < 2:
                 return
-            if session.client_id not in (kr["host_id"], kr["queue"][0]):
+            p1_id, p2_id = self._koth_get_match_pair(kr)
+            if not p1_id or not p2_id:
                 return
-            p1 = self.clients.get(kr["queue"][0])
-            p2 = self.clients.get(kr["queue"][1])
+            if session.client_id not in (kr["host_id"], p1_id):
+                return
+            p1 = self.clients.get(p1_id)
+            p2 = self.clients.get(p2_id)
             if not p1 or not p2:
                 return
             delay_val = kr["delay"]
@@ -1211,7 +1604,9 @@ class RollbackLobbyServer:
             kr["reports"].clear()
             await self.broadcast_koth_state(kr)
             await self.broadcast_koth_rooms(kr["lobby_room"])
-            await self.broadcast_koth_chat(kr, "System", f"Starting match: {p1.name} (King) vs {p2.name}!", True)
+            label_p1 = "Team A" if kr.get("crew_mode") else "King"
+            label_p2 = "Team B" if kr.get("crew_mode") else "Challenger"
+            await self.broadcast_koth_chat(kr, "System", f"Starting match: {p1.name} ({label_p1}) vs {p2.name} ({label_p2})!", True)
             await self.start_match_pair(
                 p1,
                 p2,
@@ -1231,7 +1626,9 @@ class RollbackLobbyServer:
                 return
             is_host = (session.client_id == kr["host_id"])
             is_override = bool(msg.get("override", False)) and is_host
-            p1_id, p2_id = kr["queue"][0], kr["queue"][1]
+            p1_id, p2_id = self._koth_get_match_pair(kr)
+            if not p1_id or not p2_id:
+                return
             if not is_override and session.client_id not in (p1_id, p2_id):
                 return
             if is_override:
@@ -1253,6 +1650,226 @@ class RollbackLobbyServer:
 
         elif mtype == "SPEEDRUN_LIST":
             await session.send(self._speedrun_board_payload())
+
+        elif mtype == "RANKINGS_LIST":
+            await session.send(self._rankings_payload())
+
+        elif mtype == "FEATURED_GET":
+            await session.send(self._featured_event_payload())
+
+        elif mtype == "DM":
+            target_name = str(msg.get("target_name", "")).strip()[:32]
+            text = str(msg.get("text", "")).strip()[:400]
+            if not target_name or not text:
+                return
+            target = self._find_client_by_name(session.room, target_name)
+            ts = time.strftime("%H:%M")
+            if not target:
+                await session.send({
+                    "type": "DM_ERROR",
+                    "target_name": target_name,
+                    "reason": f"{target_name} is offline.",
+                })
+                return
+            await target.send({
+                "type": "DM_MSG",
+                "from_id": session.client_id,
+                "from_name": session.name,
+                "peer_name": session.name,
+                "text": text,
+                "ts": ts,
+            })
+            if target.client_id != session.client_id:
+                await session.send({
+                    "type": "DM_MSG",
+                    "from_id": session.client_id,
+                    "from_name": session.name,
+                    "peer_name": target.name,
+                    "text": text,
+                    "ts": ts,
+                })
+            return
+
+        elif mtype == "INVITE":
+            target_name = str(msg.get("target_name", "")).strip()[:32]
+            game = str(msg.get("game", "")).strip()[:120]
+            mode = str(msg.get("mode", "ROOM")).strip().upper()[:16]
+            room_id = str(msg.get("room_id", "")).strip()[:40]
+            target = self._find_client_by_name(session.room, target_name)
+            if not target:
+                await session.send({
+                    "type": "DM_ERROR",
+                    "target_name": target_name,
+                    "reason": f"{target_name} is offline.",
+                })
+                return
+            await target.send({
+                "type": "INVITE_INCOMING",
+                "from_id": session.client_id,
+                "from_name": session.name,
+                "game": game,
+                "mode": mode,
+                "room_id": room_id,
+            })
+            return
+
+        elif mtype == "MATCH_RESULT":
+            game = str(msg.get("game", "")).strip()[:120]
+            winner = str(msg.get("winner", "")).strip()[:32]
+            loser = str(msg.get("loser", "")).strip()[:32]
+            mode = str(msg.get("mode", "ONLINE")).strip().upper()[:16]
+            if winner and loser and winner.lower() != loser.lower():
+                saved = await asyncio.to_thread(self._record_match_result_sync, game, winner, loser, mode)
+                if saved:
+                    await self.broadcast_rankings(session.room)
+            return
+
+        elif mtype == "TOURNEY_CREATE":
+            name = str(msg.get("name", "")).strip()[:48] or f"Torneio #{self._next_tourney_id}"
+            game = str(msg.get("game", "")).strip()[:120] or "Ultimate Mortal Kombat 3"
+            mode = str(msg.get("mode", "P2P")).strip().upper()[:8]
+            if mode not in ("P2P", "RELAY"):
+                mode = "P2P"
+            try:
+                max_p = int(msg.get("max_players", 8))
+            except (TypeError, ValueError):
+                max_p = 8
+            if max_p not in (4, 8, 16):
+                max_p = 8
+            try:
+                delay_v = max(0, min(7, int(msg.get("delay", 0))))
+            except (TypeError, ValueError):
+                delay_v = 0
+            tid = f"t{self._next_tourney_id}"
+            self._next_tourney_id += 1
+            t = {
+                "id": tid,
+                "lobby_room": session.room,
+                "name": name,
+                "host_id": session.client_id,
+                "host_name": session.name,
+                "game": game,
+                "mode": mode,
+                "delay": delay_v,
+                "max_players": max_p,
+                "status": "OPEN",
+                "champion": "",
+                "players": [session.name],
+                "matches": [],
+            }
+            self.tournaments[tid] = t
+            await self.broadcast_tourney_list(session.room)
+            await self.broadcast_tourney_state(t)
+            return
+
+        elif mtype == "TOURNEY_JOIN":
+            tid = str(msg.get("room_id", "")).strip()
+            t = self.tournaments.get(tid)
+            if not t:
+                return
+            if session.name not in t["players"] and t["status"] == "OPEN" and len(t["players"]) < t["max_players"]:
+                t["players"].append(session.name)
+                await self.broadcast_tourney_list(session.room)
+            await self.broadcast_tourney_state(t)
+            return
+
+        elif mtype == "TOURNEY_LEAVE":
+            t = self._find_tourney_for_session(session)
+            if not t:
+                await session.send({"type": "TOURNEY_STATE", "active": False})
+                return
+            if t["status"] == "OPEN" and session.name in t["players"]:
+                t["players"].remove(session.name)
+                if not t["players"]:
+                    del self.tournaments[t["id"]]
+                elif t["host_id"] == session.client_id:
+                    new_host = self._find_client_by_name(t["lobby_room"], t["players"][0])
+                    if new_host:
+                        t["host_id"] = new_host.client_id
+                        t["host_name"] = new_host.name
+                    await self.broadcast_tourney_state(t)
+                else:
+                    await self.broadcast_tourney_state(t)
+                await self.broadcast_tourney_list(session.room)
+            await session.send({"type": "TOURNEY_STATE", "active": False})
+            return
+
+        elif mtype == "TOURNEY_START":
+            t = self._find_tourney_for_session(session)
+            if not t or t["status"] != "OPEN" or t["host_id"] != session.client_id:
+                return
+            if len(t["players"]) < 2:
+                await session.send({"type": "CHAT", "sender": "SYSTEM", "text": "Need at least 2 players to start tournament."})
+                return
+            t["matches"] = self._build_bracket(t["players"])
+            t["status"] = "RUNNING"
+            await self.broadcast_tourney_list(session.room)
+            await self.broadcast_tourney_state(t)
+            return
+
+        elif mtype == "TOURNEY_START_MATCH":
+            t = self._find_tourney_for_session(session)
+            if not t or t["status"] != "RUNNING":
+                return
+            r_idx = int(msg.get("round_idx", -1))
+            m_idx = int(msg.get("match_idx", -1))
+            target_m = None
+            for m in t["matches"]:
+                if m["round_idx"] == r_idx and m["match_idx"] == m_idx:
+                    target_m = m
+                    break
+            if not target_m or target_m["winner"] or not target_m["p1"] or not target_m["p2"]:
+                return
+            if session.client_id != t["host_id"] and session.name not in (target_m["p1"], target_m["p2"]):
+                return
+            p1 = self._find_client_by_name(t["lobby_room"], target_m["p1"])
+            p2 = self._find_client_by_name(t["lobby_room"], target_m["p2"])
+            if not p1 or not p2:
+                await session.send({"type": "CHAT", "sender": "SYSTEM", "text": "Both players must be online to launch the tournament match."})
+                return
+            target_m["in_progress"] = True
+            await self.broadcast_tourney_state(t)
+            await self.start_match_pair(p1, p2, "bsnes", t["game"], t["delay"], 2, t["mode"])
+            return
+
+        elif mtype == "TOURNEY_REPORT":
+            t = self._find_tourney_for_session(session)
+            if not t or t["status"] != "RUNNING":
+                return
+            r_idx = int(msg.get("round_idx", -1))
+            m_idx = int(msg.get("match_idx", -1))
+            slot = str(msg.get("winner", "")).upper()
+            if slot not in ("P1", "P2"):
+                return
+            target_m = None
+            for m in t["matches"]:
+                if m["round_idx"] == r_idx and m["match_idx"] == m_idx:
+                    target_m = m
+                    break
+            if not target_m or target_m["winner"] or not target_m["p1"] or not target_m["p2"]:
+                return
+            if session.client_id != t["host_id"] and session.name not in (target_m["p1"], target_m["p2"]):
+                return
+            w_name = target_m["p1"] if slot == "P1" else target_m["p2"]
+            l_name = target_m["p2"] if slot == "P1" else target_m["p1"]
+            target_m["winner"] = w_name
+            target_m["in_progress"] = False
+            await asyncio.to_thread(self._record_match_result_sync, t["game"], w_name, l_name, "TOURNEY")
+            await self.broadcast_rankings(t["lobby_room"])
+            max_round = max(m["round_idx"] for m in t["matches"])
+            if r_idx == max_round:
+                t["status"] = "FINISHED"
+                t["champion"] = w_name
+                await self.broadcast_room(t["lobby_room"], {
+                    "type": "CHAT",
+                    "sender": "TORNEIO",
+                    "text": f"CHAMPION of {t['name']} ({t['game']}): {w_name}!",
+                })
+            else:
+                self._advance_bracket_winner(t["matches"], r_idx, m_idx, w_name)
+            await self.broadcast_tourney_list(t["lobby_room"])
+            await self.broadcast_tourney_state(t)
+            return
 
         elif mtype == "SPEEDRUN_SUBMIT":
             game = str(msg.get("game", "")).strip()[:120]

@@ -552,6 +552,10 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             r.win_streak   = item.value("win_streak", 0);
             r.in_match     = item.value("in_match", false);
             r.rom_hash     = item.value("rom_hash", "");
+            r.crew_mode    = item.value("crew_mode", false);
+            r.team_a_wins  = item.value("team_a_wins", 0);
+            r.team_b_wins  = item.value("team_b_wins", 0);
+            r.crew_winner  = item.value("crew_winner", "");
             state.koth_rooms.push_back(std::move(r));
         }
     } else if (type == "KOTH_STATE") {
@@ -571,6 +575,10 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             state.koth_room.rom_hash     = msg.value("rom_hash", "");
             state.koth_room.win_streak   = msg.value("win_streak", 0);
             state.koth_room.in_match     = msg.value("in_match", false);
+            state.koth_room.crew_mode    = msg.value("crew_mode", false);
+            state.koth_room.team_a_wins  = msg.value("team_a_wins", 0);
+            state.koth_room.team_b_wins  = msg.value("team_b_wins", 0);
+            state.koth_room.crew_winner  = msg.value("crew_winner", "");
             state.koth_room.p1_report    = msg.value("p1_report", "");
             state.koth_room.p2_report    = msg.value("p2_report", "");
             if (prev_id != state.koth_room.id) {
@@ -586,6 +594,8 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
                     km.avatar_idx = m.value("avatar", 0);
                     km.ping_ms    = m.value("ping_ms", 0);
                     km.status     = m.value("status", "AVAILABLE");
+                    km.team       = m.value("team", "");
+                    km.eliminated = m.value("eliminated", false);
                     state.koth_room.members.push_back(std::move(km));
                 }
             }
@@ -612,6 +622,170 @@ void LobbyClient::handle_line(const std::string& line, ui::LobbyState& state) {
             e.notes       = item.value("notes", "");
             if (!e.game.empty() && e.time_ms > 0) {
                 state.speedruns_global.push_back(std::move(e));
+            }
+        }
+    } else if (type == "FEATURED_EVENT") {
+        state.featured_event.active   = msg.value("active", true);
+        state.featured_event.title    = msg.value("title", "");
+        state.featured_event.game     = msg.value("game", "");
+        state.featured_event.mode     = msg.value("mode", "KOTH");
+        state.featured_event.schedule = msg.value("schedule", "");
+        state.featured_event.note     = msg.value("note", "");
+    } else if (type == "DM_MSG") {
+        const std::string peer = msg.value("peer_name", msg.value("from_name", ""));
+        const std::string from = msg.value("from_name", "");
+        const std::string text = msg.value("text", "");
+        const std::string ts   = msg.value("ts", "--:--");
+        if (!peer.empty() && !text.empty()) {
+            std::string key = peer;
+            for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            auto& thread = state.dm_threads[key];
+            if (thread.peer_name.empty()) {
+                thread.peer_name = peer;
+            }
+            thread.messages.push_back({ts, from, text, false});
+            if (thread.messages.size() > 150) {
+                thread.messages.erase(thread.messages.begin());
+            }
+            std::string active_key = state.dm_target_name;
+            for (char& c : active_key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool viewing = (state.active_tab == ui::MainTab::Friends && active_key == key);
+            if (!viewing && from != state.profile.nickname) {
+                thread.unread_count += 1;
+            }
+            if (viewing) {
+                state.dm_scroll_to_bottom = true;
+            }
+        }
+    } else if (type == "DM_ERROR") {
+        const std::string target = msg.value("target_name", "");
+        const std::string reason = msg.value("reason", "Player is offline.");
+        if (!target.empty()) {
+            std::string key = target;
+            for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            auto& thread = state.dm_threads[key];
+            if (thread.peer_name.empty()) thread.peer_name = target;
+            thread.messages.push_back({"--:--", "SYSTEM", reason, true});
+            state.dm_scroll_to_bottom = true;
+        }
+    } else if (type == "INVITE_INCOMING") {
+        state.pending_invite.active    = true;
+        state.pending_invite.from_id   = msg.value("from_id", "");
+        state.pending_invite.from_name = msg.value("from_name", "Player");
+        state.pending_invite.game      = msg.value("game", "");
+        state.pending_invite.mode      = msg.value("mode", "ROOM");
+        state.pending_invite.room_id   = msg.value("room_id", "");
+        state.chat_messages.push_back({
+            "--:--",
+            "INVITE",
+            state.pending_invite.from_name + " invited you to play " + state.pending_invite.game + " (" + state.pending_invite.mode + ")!",
+            true
+        });
+        state.scroll_chat_to_bottom = true;
+    } else if (type == "RANKINGS_DATA") {
+        state.global_rankings.clear();
+        state.overall_stats.clear();
+        if (msg.contains("overall") && msg["overall"].is_array()) {
+            for (const auto& item : msg["overall"]) {
+                ui::LobbyState::PlayerRankingEntry e;
+                e.name        = item.value("name", "");
+                e.wins        = item.value("wins", 0);
+                e.losses      = item.value("losses", 0);
+                e.streak      = item.value("streak", 0);
+                e.best_streak = item.value("best_streak", 0);
+                if (!e.name.empty()) {
+                    std::string key = e.name;
+                    for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    state.overall_stats[key] = e;
+                    state.global_rankings.push_back(std::move(e));
+                }
+            }
+        }
+        state.game_rankings.clear();
+        if (msg.contains("games") && msg["games"].is_object()) {
+            for (auto it = msg["games"].begin(); it != msg["games"].end(); ++it) {
+                if (!it.value().is_array()) continue;
+                std::vector<ui::LobbyState::PlayerRankingEntry> list;
+                for (const auto& item : it.value()) {
+                    ui::LobbyState::PlayerRankingEntry e;
+                    e.name        = item.value("name", "");
+                    e.wins        = item.value("wins", 0);
+                    e.losses      = item.value("losses", 0);
+                    e.streak      = item.value("streak", 0);
+                    e.best_streak = item.value("best_streak", 0);
+                    if (!e.name.empty()) list.push_back(std::move(e));
+                }
+                if (!list.empty()) {
+                    state.game_rankings[it.key()] = std::move(list);
+                }
+            }
+        }
+        state.match_history.clear();
+        if (msg.contains("history") && msg["history"].is_array()) {
+            for (const auto& item : msg["history"]) {
+                ui::LobbyState::MatchHistoryEntry h;
+                h.timestamp = item.value("timestamp", "");
+                h.game      = item.value("game", "");
+                h.winner    = item.value("winner", "");
+                h.loser     = item.value("loser", "");
+                h.mode      = item.value("mode", "ONLINE");
+                if (!h.winner.empty() && !h.loser.empty()) {
+                    state.match_history.push_back(std::move(h));
+                }
+            }
+        }
+    } else if (type == "TOURNEY_LIST" && msg.contains("tournaments") && msg["tournaments"].is_array()) {
+        state.tournaments.clear();
+        for (const auto& item : msg["tournaments"]) {
+            ui::LobbyState::TournamentSummary t;
+            t.id           = item.value("id", "");
+            t.name         = item.value("name", "");
+            t.host_name    = item.value("host_name", "");
+            t.game         = item.value("game", "");
+            t.mode         = item.value("mode", "P2P");
+            t.delay_frames = item.value("delay", 0);
+            t.max_players  = item.value("max_players", 8);
+            t.count        = item.value("count", 0);
+            t.status       = item.value("status", "OPEN");
+            t.champion     = item.value("champion", "");
+            if (!t.id.empty()) state.tournaments.push_back(std::move(t));
+        }
+    } else if (type == "TOURNEY_STATE") {
+        const bool active = msg.value("active", false);
+        state.tournament.active = active;
+        if (!active) {
+            state.tournament.id.clear();
+            state.tournament.players.clear();
+            state.tournament.matches.clear();
+        } else {
+            state.tournament.id           = msg.value("id", "");
+            state.tournament.name         = msg.value("name", "");
+            state.tournament.host_id      = msg.value("host_id", "");
+            state.tournament.host_name    = msg.value("host_name", "");
+            state.tournament.game         = msg.value("game", "");
+            state.tournament.mode         = msg.value("mode", "P2P");
+            state.tournament.delay_frames = msg.value("delay", 0);
+            state.tournament.max_players  = msg.value("max_players", 8);
+            state.tournament.status       = msg.value("status", "OPEN");
+            state.tournament.champion     = msg.value("champion", "");
+            state.tournament.players.clear();
+            if (msg.contains("players") && msg["players"].is_array()) {
+                for (const auto& p : msg["players"]) {
+                    if (p.is_string()) state.tournament.players.push_back(p.get<std::string>());
+                }
+            }
+            state.tournament.matches.clear();
+            if (msg.contains("matches") && msg["matches"].is_array()) {
+                for (const auto& m : msg["matches"]) {
+                    ui::LobbyState::TournamentMatch tm;
+                    tm.round_idx   = m.value("round_idx", 0);
+                    tm.match_idx   = m.value("match_idx", 0);
+                    tm.p1          = m.value("p1", "");
+                    tm.p2          = m.value("p2", "");
+                    tm.winner      = m.value("winner", "");
+                    tm.in_progress = m.value("in_progress", false);
+                    state.tournament.matches.push_back(std::move(tm));
+                }
             }
         }
     } else if (type == "LIVE_MATCHES" && msg.contains("matches") && msg["matches"].is_array()) {
@@ -848,7 +1022,7 @@ void LobbyClient::send_match_finish() {
     send_json_line(nlohmann::json({{"type", "MATCH_FINISH"}}).dump());
 }
 
-void LobbyClient::send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash) {
+void LobbyClient::send_koth_create(const std::string& game, int delay, const std::string& mode, int max_players, const std::string& rom_hash, bool crew_mode) {
     if (!m_connected || game.empty()) return;
     send_json_line(nlohmann::json({
         {"type", "KOTH_CREATE"},
@@ -857,8 +1031,21 @@ void LobbyClient::send_koth_create(const std::string& game, int delay, const std
         {"delay", delay},
         {"mode", mode},
         {"max_players", max_players},
-        {"rom_hash", rom_hash}
+        {"rom_hash", rom_hash},
+        {"crew_mode", crew_mode}
     }).dump());
+}
+
+void LobbyClient::send_koth_set_team(const std::string& team, const std::string& target_id) {
+    if (!m_connected || (team != "A" && team != "B")) return;
+    nlohmann::json j = {{"type", "KOTH_SET_TEAM"}, {"team", team}};
+    if (!target_id.empty()) j["target_id"] = target_id;
+    send_json_line(j.dump());
+}
+
+void LobbyClient::send_koth_crew_reset() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "KOTH_CREW_RESET"}}).dump());
 }
 
 void LobbyClient::send_koth_join(const std::string& room_id) {
@@ -913,6 +1100,88 @@ void LobbyClient::send_speedrun_submit(const ui::SpeedrunEntry& entry) {
 void LobbyClient::send_speedrun_list() {
     if (!m_connected) return;
     send_json_line(nlohmann::json({{"type", "SPEEDRUN_LIST"}}).dump());
+}
+
+void LobbyClient::send_dm(const std::string& target_name, const std::string& text) {
+    if (!m_connected || target_name.empty() || text.empty()) return;
+    send_json_line(nlohmann::json({
+        {"type", "DM"},
+        {"target_name", target_name},
+        {"text", text}
+    }).dump());
+}
+
+void LobbyClient::send_invite(const std::string& target_name, const std::string& game, const std::string& mode, const std::string& room_id) {
+    if (!m_connected || target_name.empty()) return;
+    send_json_line(nlohmann::json({
+        {"type", "INVITE"},
+        {"target_name", target_name},
+        {"game", game},
+        {"mode", mode},
+        {"room_id", room_id}
+    }).dump());
+}
+
+void LobbyClient::send_rankings_list() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "RANKINGS_LIST"}}).dump());
+}
+
+void LobbyClient::send_match_result(const std::string& game, const std::string& winner, const std::string& loser, const std::string& mode) {
+    if (!m_connected || winner.empty() || loser.empty()) return;
+    send_json_line(nlohmann::json({
+        {"type", "MATCH_RESULT"},
+        {"game", game},
+        {"winner", winner},
+        {"loser", loser},
+        {"mode", mode}
+    }).dump());
+}
+
+void LobbyClient::send_tourney_create(const std::string& name, const std::string& game, int max_players, int delay, const std::string& mode) {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({
+        {"type", "TOURNEY_CREATE"},
+        {"name", name},
+        {"game", game},
+        {"max_players", max_players},
+        {"delay", delay},
+        {"mode", mode}
+    }).dump());
+}
+
+void LobbyClient::send_tourney_join(const std::string& room_id) {
+    if (!m_connected || room_id.empty()) return;
+    send_json_line(nlohmann::json({{"type", "TOURNEY_JOIN"}, {"room_id", room_id}}).dump());
+}
+
+void LobbyClient::send_tourney_leave() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "TOURNEY_LEAVE"}}).dump());
+}
+
+void LobbyClient::send_tourney_start() {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({{"type", "TOURNEY_START"}}).dump());
+}
+
+void LobbyClient::send_tourney_start_match(int round_idx, int match_idx) {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({
+        {"type", "TOURNEY_START_MATCH"},
+        {"round_idx", round_idx},
+        {"match_idx", match_idx}
+    }).dump());
+}
+
+void LobbyClient::send_tourney_report(int round_idx, int match_idx, const std::string& winner) {
+    if (!m_connected) return;
+    send_json_line(nlohmann::json({
+        {"type", "TOURNEY_REPORT"},
+        {"round_idx", round_idx},
+        {"match_idx", match_idx},
+        {"winner", winner}
+    }).dump());
 }
 
 void LobbyClient::start_ping_worker() {
