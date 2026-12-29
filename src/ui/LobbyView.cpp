@@ -1931,8 +1931,8 @@ void render_lobby_dashboard(
 
                 // Create Tournament box
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
-                const float create_box_h = std::round(108.0f * ui_scale);
-                if (ImGui::BeginChild("##CreateTourneyBox", ImVec2(0.0f, create_box_h), true)) {
+                const float create_box_h = std::max(std::round(134.0f * ui_scale), ImGui::GetTextLineHeight() * 4.0f + 58.0f);
+                if (ImGui::BeginChild("##CreateTourneyBox", ImVec2(0.0f, create_box_h), true, ImGuiWindowFlags_NoScrollbar)) {
                     ImGui::TextColored(theme.text, "%s", tr(lang, "Create Single-Elimination Tournament", "Criar Torneio Mata-Mata", "Crear Torneo Eliminación Directa"));
                     ImGui::Spacing();
                     const float inner_w = ImGui::GetContentRegionAvail().x;

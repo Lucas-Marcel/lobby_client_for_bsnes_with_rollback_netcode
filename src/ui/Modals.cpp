@@ -328,9 +328,11 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
     static std::vector<std::string> cap_devs;
     static std::vector<std::string> out_devs;
 
-    center_next_modal(620.0f, 750.0f);
+    const int lang = state.profile.language_idx;
+    center_next_modal(620.0f, 700.0f);
     bool open = true;
-    if (ImGui::BeginPopupModal("Settings##Modal1", &open,
+    const char* set_title = tr(lang, "Settings###Modal1", "Configurações###Modal1", "Ajustes###Modal1");
+    if (ImGui::BeginPopupModal(set_title, &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         if (!loaded) {
             load_bsnes_av_settings(registry, av);
@@ -339,7 +341,7 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             loaded = true;
         }
 
-        const int lang = state.profile.language_idx;
+        ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, -50.0f), false);
         if (ImGui::BeginTabBar("##SettingsTabs")) {
             if (ImGui::BeginTabItem(tr(lang, "Video##Tab", "Vídeo##Tab", "Video##Tab"))) {
                 ImGui::Spacing();
@@ -457,7 +459,8 @@ void render_settings_modal(LobbyState& state, core::EmulatorRegistry& registry, 
             ImGui::EndCombo();
         }
 
-        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 34.0f);
+        ImGui::Spacing();
+        ImGui::EndChild();
         ImGui::Separator();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -1173,11 +1176,11 @@ void render_controller_modal(LobbyState& state, const core::EmulatorRegistry& re
 }
 
 void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, const ThemePalette& theme, const ModalCallbacks& callbacks) {
+    const int lang = state.profile.language_idx;
     center_next_modal(520.0f, 340.0f);
     bool open = true;
-    if (ImGui::BeginPopupModal("Player Profile##Modal5", &open,
+    if (ImGui::BeginPopupModal(tr(lang, "Player Profile###Modal5", "Perfil do Jogador###Modal5", "Perfil del Jugador###Modal5"), &open,
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        const int lang = state.profile.language_idx;
         ImGui::TextColored(theme.accent, "%s", tr(lang, "PLAYER PROFILE & APPEARANCE", "PERFIL E APARÊNCIA DO JOGADOR", "PERFIL Y APARIENCIA DEL JUGADOR"));
         ImGui::Separator();
         ImGui::Spacing();
@@ -1244,7 +1247,8 @@ void render_profile_modal(LobbyState& state, const TextureAtlas& /*atlas*/, cons
             ImGui::PopID();
         }
 
-        ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 34.0f - 34.0f);
+        ImGui::Spacing();
+        ImGui::EndChild();
         ImGui::Separator();
         ImGui::Spacing();
         if (ImGui::Button(tr(lang, "Done##ProfDone", "Concluir##ProfDone", "Listo##ProfDone"), ImVec2(120.0f, 34.0f))) {
@@ -1400,7 +1404,7 @@ void render_replays_modal(LobbyState& state, const ThemePalette& theme, const Mo
     center_next_modal(740.0f, 470.0f);
     bool open = true;
     const int lang = state.profile.language_idx;
-    if (ImGui::BeginPopupModal("Replays Browser##Modal7", &open, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal(tr(lang, "Replays Browser###Modal7", "Replays###Modal7", "Replays###Modal7"), &open, ImGuiWindowFlags_NoResize)) {
         if (!scanned) {
             scan_local_replays(state.replays);
             scanned = true;
@@ -2043,7 +2047,7 @@ void render_active_modal(
         case ModalType::None:
             return;
         case ModalType::Settings:
-            ImGui::OpenPopup("Settings##Modal1");
+            ImGui::OpenPopup(tr(state.profile.language_idx, "Settings###Modal1", "Configurações###Modal1", "Ajustes###Modal1"));
             render_settings_modal(state, registry, theme, callbacks, updater);
             break;
         case ModalType::ChallengePlayer:
@@ -2059,7 +2063,7 @@ void render_active_modal(
             render_controller_modal(state, registry, theme);
             break;
         case ModalType::PlayerProfile:
-            ImGui::OpenPopup("Player Profile##Modal5");
+            ImGui::OpenPopup(tr(state.profile.language_idx, "Player Profile###Modal5", "Perfil do Jogador###Modal5", "Perfil del Jugador###Modal5"));
             render_profile_modal(state, atlas, theme, callbacks);
             break;
         case ModalType::AutoUpdater:
@@ -2067,7 +2071,7 @@ void render_active_modal(
             render_updater_modal(state, theme, updater, callbacks);
             break;
         case ModalType::ReplaysBrowser:
-            ImGui::OpenPopup("Replays Browser##Modal7");
+            ImGui::OpenPopup(tr(state.profile.language_idx, "Replays Browser###Modal7", "Replays###Modal7", "Replays###Modal7"));
             render_replays_modal(state, theme, callbacks);
             break;
         case ModalType::PlayOffline:
