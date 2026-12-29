@@ -2182,6 +2182,131 @@ class RollbackLobbyServer:
             await send_http("404 Not Found", "text/plain", b"No update package")
             return False
 
+        if path == "/api/replays/list":
+            replays_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "replays")
+            items = []
+            if os.path.isdir(replays_dir):
+                files = sorted(
+                    glob.glob(os.path.join(replays_dir, "*.sbrep")),
+                    key=os.path.getmtime,
+                    reverse=True,
+                )[:100]
+                for fpath in files:
+                    try:
+                        fsz = os.path.getsize(fpath)
+                        with open(fpath, "rb") as f:
+                            magic = f.read(8)
+                            if magic != b"SBREP1\x00\x00":
+                                continue
+                            hlen_raw = f.read(4)
+                            if len(hlen_raw) != 4:
+                                continue
+                            hlen = struct.unpack("<I", hlen_raw)[0]
+                            if hlen == 0 or hlen > 65536:
+                                continue
+                            hjson = f.read(hlen)
+                            if len(hjson) != hlen:
+                                continue
+                            slen_raw = f.read(4)
+                            if len(slen_raw) != 4:
+                                continue
+                            slen = struct.unpack("<I", slen_raw)[0]
+                        meta = json.loads(hjson.decode("utf-8", errors="replace"))
+                        data_off = 16 + hlen + slen
+                        total_frames = (fsz - data_off) // 4 if fsz > data_off else 0
+                        rid = os.path.splitext(os.path.basename(fpath))[0]
+                        items.append({
+                            "id": rid,
+                            "game": str(meta.get("game", "SNES")),
+                            "p1": str(meta.get("p1", "P1")),
+                            "p2": str(meta.get("p2", "P2")),
+                            "ts": str(meta.get("ts", "")),
+                            "total_frames": int(total_frames),
+                            "size": int(fsz),
+                        })
+                    except Exception:
+                        continue
+            await send_http("200 OK", "application/json", json.dumps(items).encode("utf-8"))
+            return
+
+        if method == "POST" and path == "/api/replays/upload":
+            try:
+                clen = int(headers.get("content-length", "0") or "0")
+            except ValueError:
+                clen = 0
+            max_sz = 15 * 1024 * 1024
+            if clen < 16 or clen > max_sz:
+                await send_http("400 Bad Request", "application/json", b'{"ok":false,"error":"invalid_size"}')
+                return
+            body = await reader.readexactly(clen)
+            if body[:8] != b"SBREP1\x00\x00":
+                await send_http("400 Bad Request", "application/json", b'{"ok":false,"error":"invalid_magic"}')
+                return
+            hlen = struct.unpack("<I", body[8:12])[0]
+            if hlen == 0 or hlen > 65536 or 12 + hlen + 4 > len(body):
+                await send_http("400 Bad Request", "application/json", b'{"ok":false,"error":"invalid_header"}')
+                return
+            try:
+                json.loads(body[12:12 + hlen].decode("utf-8"))
+            except Exception:
+                await send_http("400 Bad Request", "application/json", b'{"ok":false,"error":"invalid_json"}')
+                return
+            raw_name = qparams.get("name", [""])[0]
+            if raw_name.lower().endswith(".sbrep"):
+                raw_name = raw_name[:-6]
+            safe_id = "".join(c for c in os.path.basename(raw_name) if c.isalnum() or c in "._-")[:96].strip("._-")
+            if not safe_id:
+                safe_id = f"rep_{int(time.time())}_{hashlib.sha256(body[:256]).hexdigest()[:8]}"
+            replays_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "replays")
+            os.makedirs(replays_dir, exist_ok=True)
+            dst_path = os.path.join(replays_dir, safe_id + ".sbrep")
+            tmp_path = dst_path + ".tmp"
+            with open(tmp_path, "wb") as f:
+                f.write(body)
+            os.replace(tmp_path, dst_path)
+            # Keep at most 100 newest replays
+            files = sorted(
+                glob.glob(os.path.join(replays_dir, "*.sbrep")),
+                key=os.path.getmtime,
+                reverse=True,
+            )
+            for old in files[100:]:
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+            resp = json.dumps({"ok": True, "id": safe_id}).encode("utf-8")
+            await send_http("200 OK", "application/json", resp)
+            return
+
+        if path == "/api/replays/download":
+            raw_id = qparams.get("id", [""])[0]
+            if raw_id.lower().endswith(".sbrep"):
+                raw_id = raw_id[:-6]
+            safe_id = "".join(c for c in os.path.basename(raw_id) if c.isalnum() or c in "._-")[:96].strip("._-")
+            replays_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "replays")
+            fpath = os.path.join(replays_dir, safe_id + ".sbrep")
+            if safe_id and os.path.isfile(fpath):
+                fsz = os.path.getsize(fpath)
+                hdr = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/octet-stream\r\n"
+                    f"Content-Length: {fsz}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("utf-8")
+                writer.write(hdr)
+                await writer.drain()
+                with open(fpath, "rb") as f:
+                    while True:
+                        chunk = await asyncio.to_thread(f.read, 65536)
+                        if not chunk:
+                            break
+                        writer.write(chunk)
+                        await writer.drain()
+                return False
+            await send_http("404 Not Found", "text/plain", b"Replay not found")
+            return False
+
         await send_http("404 Not Found", "text/plain", b"Not Found")
 
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):

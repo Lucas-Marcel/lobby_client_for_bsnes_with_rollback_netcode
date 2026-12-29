@@ -10,17 +10,23 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
 #endif
@@ -1398,38 +1404,304 @@ void scan_local_replays(std::vector<ReplayEntry>& out) {
     });
 }
 
+struct CommunityReplaysClient {
+    std::mutex mtx;
+    std::atomic<bool> busy{false};
+    bool fetched = false;
+    std::vector<ReplayEntry> items;
+    std::string status_msg;
+    bool status_is_err = false;
+    bool has_pending_play = false;
+    ReplayEntry pending_play;
+};
+
+CommunityReplaysClient& community_replays() {
+    static CommunityReplaysClient s;
+    return s;
+}
+
+std::string sanitize_replay_id(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == '.' || ch == '_' || ch == '-') {
+            out.push_back(static_cast<char>(ch));
+        }
+        if (out.size() >= 96) break;
+    }
+    return out;
+}
+
+bool http_replay_request(
+    const std::string& host,
+    int port,
+    const std::string& method,
+    const std::string& path,
+    const std::string& req_body,
+    std::string& out_body,
+    int timeout_ms = 12000
+) {
+#ifdef _WIN32
+    out_body.clear();
+    if (host.empty()) return false;
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = nullptr;
+    const std::string port_str = std::to_string(port);
+    if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+        return false;
+    }
+    SOCKET sock = INVALID_SOCKET;
+    for (struct addrinfo* p = res; p; p = p->ai_next) {
+        sock = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (sock == INVALID_SOCKET) continue;
+        DWORD tv = static_cast<DWORD>(timeout_ms);
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        if (connect(sock, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0) {
+            break;
+        }
+        closesocket(sock);
+        sock = INVALID_SOCKET;
+    }
+    freeaddrinfo(res);
+    if (sock == INVALID_SOCKET) return false;
+
+    std::string req = method + " " + path + " HTTP/1.1\r\n"
+        "Host: " + host + "\r\n"
+        "Connection: close\r\n";
+    if (!req_body.empty()) {
+        req += "Content-Type: application/octet-stream\r\n";
+        req += "Content-Length: " + std::to_string(req_body.size()) + "\r\n";
+    }
+    req += "\r\n";
+
+    auto send_all = [&](const char* data, size_t len) -> bool {
+        size_t sent = 0;
+        while (sent < len) {
+            const int n = send(sock, data + sent, static_cast<int>(std::min<size_t>(len - sent, 65536)), 0);
+            if (n <= 0) return false;
+            sent += static_cast<size_t>(n);
+        }
+        return true;
+    };
+
+    if (!send_all(req.data(), req.size()) || (!req_body.empty() && !send_all(req_body.data(), req_body.size()))) {
+        closesocket(sock);
+        return false;
+    }
+
+    std::string resp;
+    char buf[16384];
+    for (;;) {
+        const int n = recv(sock, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        resp.append(buf, static_cast<size_t>(n));
+        if (resp.size() > 16u * 1024u * 1024u) {
+            closesocket(sock);
+            return false;
+        }
+    }
+    closesocket(sock);
+
+    const size_t hdr_end = resp.find("\r\n\r\n");
+    if (hdr_end == std::string::npos) return false;
+    const std::string status_line = resp.substr(0, resp.find("\r\n"));
+    if (status_line.find(" 200 ") == std::string::npos) return false;
+    out_body = resp.substr(hdr_end + 4);
+    return true;
+#else
+    (void)host; (void)port; (void)method; (void)path; (void)req_body; (void)out_body; (void)timeout_ms;
+    return false;
+#endif
+}
+
+void start_fetch_community_replays(const std::string& host, int lang) {
+    auto& cr = community_replays();
+    if (cr.busy.exchange(true)) return;
+    {
+        std::lock_guard<std::mutex> lk(cr.mtx);
+        cr.status_msg = tr(lang, "Loading community replays...", "Carregando replays da comunidade...", "Cargando replays de la comunidad...");
+        cr.status_is_err = false;
+    }
+    std::thread([host, lang]() {
+        auto& st = community_replays();
+        std::string body;
+        std::vector<ReplayEntry> parsed;
+        const bool ok = http_replay_request(host, 7078, "GET", "/api/replays/list", "", body, 8000);
+        if (ok) {
+            try {
+                const auto j = nlohmann::json::parse(body);
+                if (j.is_array()) {
+                    for (const auto& item : j) {
+                        ReplayEntry r;
+                        r.id = item.value("id", std::string(""));
+                        if (r.id.empty()) continue;
+                        r.game = item.value("game", std::string("SNES"));
+                        r.p1_name = item.value("p1", std::string("P1"));
+                        r.p2_name = item.value("p2", std::string("P2"));
+                        r.timestamp = item.value("ts", std::string(""));
+                        r.total_frames = item.value("total_frames", 0u);
+                        r.emulator = "bsnes";
+                        parsed.push_back(std::move(r));
+                    }
+                }
+            } catch (...) {
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(st.mtx);
+            st.fetched = true;
+            if (ok) {
+                st.items = std::move(parsed);
+                st.status_msg.clear();
+                st.status_is_err = false;
+            } else {
+                st.status_msg = tr(lang, "Could not reach community replay server.", "Não foi possível carregar os replays do servidor.", "No se pudo conectar al servidor de replays.");
+                st.status_is_err = true;
+            }
+        }
+        st.busy.store(false);
+    }).detach();
+}
+
+void start_upload_replay(const std::string& host, const ReplayEntry& rep, int lang) {
+    auto& cr = community_replays();
+    if (cr.busy.exchange(true)) return;
+    {
+        std::lock_guard<std::mutex> lk(cr.mtx);
+        cr.status_msg = tr(lang, "Publishing replay to community...", "Publicando replay para a comunidade...", "Publicando replay para la comunidad...");
+        cr.status_is_err = false;
+    }
+    std::thread([host, rep, lang]() {
+        auto& st = community_replays();
+        std::string data;
+        {
+            std::ifstream ifs(rep.file_path, std::ios::binary);
+            if (ifs.is_open()) {
+                ifs.seekg(0, std::ios::end);
+                const std::streamoff sz = ifs.tellg();
+                ifs.seekg(0, std::ios::beg);
+                if (sz >= 16 && sz <= 15 * 1024 * 1024) {
+                    data.resize(static_cast<size_t>(sz));
+                    ifs.read(data.data(), sz);
+                }
+            }
+        }
+        std::string resp;
+        bool ok = false;
+        if (!data.empty()) {
+            const std::string safe_id = sanitize_replay_id(rep.id);
+            ok = http_replay_request(host, 7078, "POST", "/api/replays/upload?name=" + safe_id, data, resp, 20000);
+        }
+        {
+            std::lock_guard<std::mutex> lk(st.mtx);
+            if (ok) {
+                st.status_msg = tr(lang, "Published! Everyone can watch it in the Community tab.", "Publicado! Todo mundo pode assistir na aba Comunidade.", "¡Publicado! Todos pueden verlo en la pestaña Comunidad.");
+                st.status_is_err = false;
+                st.fetched = false; // refresh community list next time
+            } else {
+                st.status_msg = tr(lang, "Failed to publish replay (check server or size > 15MB).", "Falha ao publicar replay (verifique servidor ou limite de 15MB).", "Error al publicar replay (revisa servidor o límite de 15MB).");
+                st.status_is_err = true;
+            }
+        }
+        st.busy.store(false);
+    }).detach();
+}
+
+void start_download_and_play_replay(const std::string& host, const ReplayEntry& rep, int lang) {
+    auto& cr = community_replays();
+    const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+    const std::string safe_id = sanitize_replay_id(rep.id);
+    const auto local_path = rep_dir / (safe_id + ".sbrep");
+    std::error_code ec;
+    if (std::filesystem::exists(local_path, ec) && std::filesystem::file_size(local_path, ec) >= 16) {
+        ReplayEntry ready = rep;
+        ready.file_path = local_path.string();
+        std::lock_guard<std::mutex> lk(cr.mtx);
+        cr.pending_play = std::move(ready);
+        cr.has_pending_play = true;
+        return;
+    }
+    if (cr.busy.exchange(true)) return;
+    {
+        std::lock_guard<std::mutex> lk(cr.mtx);
+        cr.status_msg = tr(lang, "Downloading replay...", "Baixando replay...", "Descargando replay...");
+        cr.status_is_err = false;
+    }
+    std::thread([host, rep, safe_id, rep_dir, local_path, lang]() {
+        auto& st = community_replays();
+        std::string body;
+        const bool ok = http_replay_request(host, 7078, "GET", "/api/replays/download?id=" + safe_id, "", body, 20000) &&
+                        body.size() >= 16 && std::memcmp(body.data(), "SBREP1\0\0", 8) == 0;
+        if (ok) {
+            std::error_code mk_ec;
+            std::filesystem::create_directories(rep_dir, mk_ec);
+            std::ofstream ofs(local_path, std::ios::binary | std::ios::trunc);
+            if (ofs.is_open()) {
+                ofs.write(body.data(), static_cast<std::streamsize>(body.size()));
+                ofs.close();
+                ReplayEntry ready = rep;
+                ready.file_path = local_path.string();
+                std::lock_guard<std::mutex> lk(st.mtx);
+                st.pending_play = std::move(ready);
+                st.has_pending_play = true;
+                st.status_msg.clear();
+                st.status_is_err = false;
+                st.busy.store(false);
+                return;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(st.mtx);
+            st.status_msg = tr(lang, "Failed to download replay.", "Falha ao baixar o replay.", "Error al descargar el replay.");
+            st.status_is_err = true;
+        }
+        st.busy.store(false);
+    }).detach();
+}
+
 void render_replays_modal(LobbyState& state, const ThemePalette& theme, const ModalCallbacks& callbacks) {
     static bool scanned = false;
     static char rep_filter[128] = {};
-    center_next_modal(740.0f, 470.0f);
+    center_next_modal(780.0f, 500.0f);
     bool open = true;
     const int lang = state.profile.language_idx;
     if (ImGui::BeginPopupModal(tr(lang, "Replays Browser###Modal7", "Replays###Modal7", "Replays###Modal7"), &open, ImGuiWindowFlags_NoResize)) {
+        auto& cr = community_replays();
         if (!scanned) {
             scan_local_replays(state.replays);
             scanned = true;
         }
-        ImGui::TextColored(theme.accent, "%s (%zu)",
-            tr(lang, "SAVED REPLAYS (.SBREP)", "REPLAYS SALVOS (.SBREP)", "REPLAYS GUARDADOS (.SBREP)"),
-            state.replays.size());
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr(lang, "Refresh##RepRef", "Atualizar##RepRef", "Actualizar##RepRef"))) {
-            scan_local_replays(state.replays);
+
+        // Dispatch completed async download-to-play on the UI thread
+        ReplayEntry ready_to_play;
+        bool should_play = false;
+        std::string status_copy;
+        bool status_err = false;
+        bool fetched_copy = false;
+        std::vector<ReplayEntry> comm_copy;
+        {
+            std::lock_guard<std::mutex> lk(cr.mtx);
+            if (cr.has_pending_play) {
+                ready_to_play = std::move(cr.pending_play);
+                cr.has_pending_play = false;
+                should_play = true;
+            }
+            status_copy = cr.status_msg;
+            status_err = cr.status_is_err;
+            fetched_copy = cr.fetched;
+            comm_copy = cr.items;
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr(lang, "Open Folder##RepDir", "Abrir Pasta##RepDir", "Abrir Carpeta##RepDir"))) {
-            std::error_code ec;
-            const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
-            std::filesystem::create_directories(rep_dir, ec);
-#ifdef _WIN32
-            ShellExecuteA(nullptr, "open", rep_dir.string().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-#endif
+        if (should_play) {
+            if (callbacks.on_play_replay) callbacks.on_play_replay(ready_to_play);
+            scanned = false;
+            state.active_modal = ModalType::None;
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
         }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(200.0f);
-        ImGui::InputTextWithHint("##RepFilter", tr(lang, "Filter game or player...", "Filtrar jogo ou jogador...", "Filtrar juego o jugador..."), rep_filter, sizeof(rep_filter));
-        ImGui::Separator();
-        ImGui::Spacing();
 
         auto matches_filter = [](const ReplayEntry& r, const char* q) -> bool {
             if (!q || q[0] == '\0') return true;
@@ -1443,69 +1715,191 @@ void render_replays_modal(LobbyState& state, const ThemePalette& theme, const Mo
                    lower(r.p2_name).find(lq) != std::string::npos;
         };
 
-        ImGui::BeginChild("##ReplaysList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 46.0f), true);
-        if (state.replays.empty()) {
-            ImGui::TextColored(theme.muted, "%s", tr(lang,
-                "No replays yet. Online, KOTH, Offline & Speedrun matches are recorded automatically into replays/!",
-                "Nenhum replay ainda. Partidas Online, KOTH, Offline e Speedrun são gravadas automaticamente em replays/!",
-                "Aún no hay replays. ¡Las partidas Online, KOTH, Offline y Speedrun se graban automáticamente en replays/!"));
-        } else {
-            std::string delete_path;
-            for (const auto& rep : state.replays) {
-                if (!matches_filter(rep, rep_filter)) continue;
-                ImGui::PushID(rep.id.c_str());
-                const bool is_sr = (rep.p2_name == "Speedrun");
-                const bool is_off = (rep.p2_name == "Offline");
-                const char* badge = is_sr ? "[SPEEDRUN]" : (is_off ? "[OFFLINE]" : "[ONLINE]");
-                const ImVec4 badge_col = is_sr ? theme.accent : (is_off ? theme.muted : theme.green);
-
-                const uint32_t total_sec = rep.total_frames / 60u;
-                char dur[16];
-                std::snprintf(dur, sizeof(dur), "%02u:%02u", total_sec / 60u, total_sec % 60u);
-                ImGui::TextColored(badge_col, "%s", badge);
+        const bool is_busy = cr.busy.load();
+        if (ImGui::BeginTabBar("##ReplaysTabBar")) {
+            // ================= TAB 1: LOCAL =================
+            if (ImGui::BeginTabItem(tr(lang, "My Replays (Local)##RepTabLoc", "Meus Replays (Local)##RepTabLoc", "Mis Replays (Local)##RepTabLoc"))) {
+                ImGui::Spacing();
+                ImGui::TextColored(theme.accent, "%s (%zu)",
+                    tr(lang, "SAVED REPLAYS (.SBREP)", "REPLAYS SALVOS (.SBREP)", "REPLAYS GUARDADOS (.SBREP)"),
+                    state.replays.size());
                 ImGui::SameLine();
-                ImGui::TextColored(theme.text, "%s",
-                    (is_sr || is_off)
-                        ? rep.p1_name.c_str()
-                        : (rep.p1_name + " vs " + rep.p2_name).c_str());
-                ImGui::SameLine();
-                ImGui::TextColored(theme.sub, " | %s | %s | %s", rep.game.c_str(), dur, rep.timestamp.c_str());
-
-                const float right_x = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 160.0f;
-                if (right_x > ImGui::GetCursorPosX() + 8.0f) ImGui::SameLine(right_x);
-                else ImGui::SameLine();
-
-                ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
-                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
-                if (ImGui::SmallButton(tr(lang, "Watch##RepWatch", "Assistir##RepWatch", "Ver##RepWatch"))) {
-                    if (callbacks.on_play_replay) callbacks.on_play_replay(rep);
-                    state.active_modal = ModalType::None;
-                    ImGui::CloseCurrentPopup();
+                if (ImGui::SmallButton(tr(lang, "Refresh##RepRef", "Atualizar##RepRef", "Actualizar##RepRef"))) {
+                    scan_local_replays(state.replays);
                 }
-                ImGui::PopStyleColor(2);
                 ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Button, theme.card_bg);
-                ImGui::PushStyleColor(ImGuiCol_Text, theme.red);
-                if (ImGui::SmallButton(tr(lang, "Delete##RepDel", "Excluir##RepDel", "Borrar##RepDel"))) {
-                    delete_path = rep.file_path;
+                if (ImGui::SmallButton(tr(lang, "Open Folder##RepDir", "Abrir Pasta##RepDir", "Abrir Carpeta##RepDir"))) {
+                    std::error_code ec;
+                    const auto rep_dir = core::speedruns_file_path().parent_path() / "replays";
+                    std::filesystem::create_directories(rep_dir, ec);
+#ifdef _WIN32
+                    ShellExecuteA(nullptr, "open", rep_dir.string().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
                 }
-                ImGui::PopStyleColor(2);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(200.0f);
+                ImGui::InputTextWithHint("##RepFilter", tr(lang, "Filter game or player...", "Filtrar jogo ou jogador...", "Filtrar juego o jugador..."), rep_filter, sizeof(rep_filter));
                 ImGui::Separator();
-                ImGui::PopID();
+                ImGui::Spacing();
+
+                ImGui::BeginChild("##ReplaysList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 46.0f), true);
+                if (state.replays.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme.muted);
+                    ImGui::TextWrapped("%s", tr(lang,
+                        "No replays yet. Online, KOTH, Offline & Speedrun matches are recorded automatically into replays/!",
+                        "Nenhum replay ainda. Partidas Online, KOTH, Offline e Speedrun são gravadas automaticamente em replays/!",
+                        "Aún no hay replays. ¡Las partidas Online, KOTH, Offline y Speedrun se graban automáticamente en replays/!"));
+                    ImGui::PopStyleColor();
+                } else {
+                    std::string delete_path;
+                    for (const auto& rep : state.replays) {
+                        if (!matches_filter(rep, rep_filter)) continue;
+                        ImGui::PushID(rep.id.c_str());
+                        const bool is_sr = (rep.p2_name == "Speedrun");
+                        const bool is_off = (rep.p2_name == "Offline");
+                        const char* badge = is_sr ? "[SPEEDRUN]" : (is_off ? "[OFFLINE]" : "[ONLINE]");
+                        const ImVec4 badge_col = is_sr ? theme.accent : (is_off ? theme.muted : theme.green);
+
+                        const uint32_t total_sec = rep.total_frames / 60u;
+                        char dur[16];
+                        std::snprintf(dur, sizeof(dur), "%02u:%02u", total_sec / 60u, total_sec % 60u);
+                        ImGui::TextColored(badge_col, "%s", badge);
+                        ImGui::SameLine();
+                        ImGui::TextColored(theme.text, "%s",
+                            (is_sr || is_off)
+                                ? rep.p1_name.c_str()
+                                : (rep.p1_name + " vs " + rep.p2_name).c_str());
+                        ImGui::SameLine();
+                        ImGui::TextColored(theme.sub, " | %s | %s | %s", rep.game.c_str(), dur, rep.timestamp.c_str());
+
+                        const float right_x = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 235.0f;
+                        if (right_x > ImGui::GetCursorPosX() + 8.0f) ImGui::SameLine(right_x);
+                        else ImGui::SameLine();
+
+                        ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+                        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
+                        if (ImGui::SmallButton(tr(lang, "Watch##RepWatch", "Assistir##RepWatch", "Ver##RepWatch"))) {
+                            if (callbacks.on_play_replay) callbacks.on_play_replay(rep);
+                            scanned = false;
+                            state.active_modal = ModalType::None;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::PopStyleColor(2);
+                        ImGui::SameLine();
+                        if (is_busy || state.profile.server_host.empty()) ImGui::BeginDisabled();
+                        if (ImGui::SmallButton(tr(lang, "Publish##RepPub", "Publicar##RepPub", "Publicar##RepPub"))) {
+                            start_upload_replay(state.profile.server_host, rep, lang);
+                        }
+                        if (is_busy || state.profile.server_host.empty()) ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                            ImGui::SetTooltip("%s", tr(lang, "Share this replay with everyone on the platform.", "Compartilhar este replay com todos na plataforma.", "Compartir este replay con todos en la plataforma."));
+                        }
+                        ImGui::SameLine();
+                        ImGui::PushStyleColor(ImGuiCol_Button, theme.card_bg);
+                        ImGui::PushStyleColor(ImGuiCol_Text, theme.red);
+                        if (ImGui::SmallButton(tr(lang, "Delete##RepDel", "Excluir##RepDel", "Borrar##RepDel"))) {
+                            delete_path = rep.file_path;
+                        }
+                        ImGui::PopStyleColor(2);
+                        ImGui::Separator();
+                        ImGui::PopID();
+                    }
+                    if (!delete_path.empty()) {
+                        std::error_code ec;
+                        std::filesystem::remove(delete_path, ec);
+                        scan_local_replays(state.replays);
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndTabItem();
             }
-            if (!delete_path.empty()) {
-                std::error_code ec;
-                std::filesystem::remove(delete_path, ec);
-                scan_local_replays(state.replays);
+
+            // ================= TAB 2: COMMUNITY =================
+            if (ImGui::BeginTabItem(tr(lang, "Community (Online)##RepTabComm", "Comunidade (Online)##RepTabComm", "Comunidad (Online)##RepTabComm"))) {
+                if (!fetched_copy && !is_busy && !state.profile.server_host.empty()) {
+                    start_fetch_community_replays(state.profile.server_host, lang);
+                }
+                ImGui::Spacing();
+                ImGui::TextColored(theme.accent, "%s (%zu)",
+                    tr(lang, "COMMUNITY REPLAYS", "REPLAYS DA COMUNIDADE", "REPLAYS DE LA COMUNIDAD"),
+                    comm_copy.size());
+                ImGui::SameLine();
+                if (is_busy || state.profile.server_host.empty()) ImGui::BeginDisabled();
+                if (ImGui::SmallButton(tr(lang, "Refresh##RepCommRef", "Atualizar##RepCommRef", "Actualizar##RepCommRef"))) {
+                    start_fetch_community_replays(state.profile.server_host, lang);
+                }
+                if (is_busy || state.profile.server_host.empty()) ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(220.0f);
+                ImGui::InputTextWithHint("##RepCommFilter", tr(lang, "Filter game or player...", "Filtrar jogo ou jogador...", "Filtrar juego o jugador..."), rep_filter, sizeof(rep_filter));
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                ImGui::BeginChild("##CommunityReplaysList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - 46.0f), true);
+                if (state.profile.server_host.empty()) {
+                    ImGui::TextColored(theme.muted, "%s", tr(lang, "Connect to the lobby server to browse community replays.", "Conecte-se ao servidor para ver os replays da comunidade.", "Conéctate al servidor para ver los replays de la comunidad."));
+                } else if (comm_copy.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme.muted);
+                    ImGui::TextWrapped("%s", is_busy
+                        ? tr(lang, "Loading replays...", "Carregando replays...", "Cargando replays...")
+                        : tr(lang,
+                            "No community replays published yet. Go to 'My Replays (Local)' and click 'Publish' to share one with everyone!",
+                            "Nenhum replay publicado ainda. Vá em 'Meus Replays (Local)' e clique em 'Publicar' para compartilhar com todo mundo!",
+                            "Aún no hay replays publicados. ¡Ve a 'Mis Replays (Local)' y pulsa 'Publicar' para compartirlo con todos!"));
+                    ImGui::PopStyleColor();
+                } else {
+                    for (const auto& rep : comm_copy) {
+                        if (!matches_filter(rep, rep_filter)) continue;
+                        ImGui::PushID(("comm_" + rep.id).c_str());
+                        const bool is_sr = (rep.p2_name == "Speedrun");
+                        const bool is_off = (rep.p2_name == "Offline");
+                        const char* badge = is_sr ? "[SPEEDRUN]" : (is_off ? "[OFFLINE]" : "[ONLINE]");
+                        const ImVec4 badge_col = is_sr ? theme.accent : (is_off ? theme.muted : theme.green);
+
+                        const uint32_t total_sec = rep.total_frames / 60u;
+                        char dur[16];
+                        std::snprintf(dur, sizeof(dur), "%02u:%02u", total_sec / 60u, total_sec % 60u);
+                        ImGui::TextColored(badge_col, "%s", badge);
+                        ImGui::SameLine();
+                        ImGui::TextColored(theme.text, "%s",
+                            (is_sr || is_off)
+                                ? rep.p1_name.c_str()
+                                : (rep.p1_name + " vs " + rep.p2_name).c_str());
+                        ImGui::SameLine();
+                        ImGui::TextColored(theme.sub, " | %s | %s | %s", rep.game.c_str(), dur, rep.timestamp.c_str());
+
+                        const float right_x = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 92.0f;
+                        if (right_x > ImGui::GetCursorPosX() + 8.0f) ImGui::SameLine(right_x);
+                        else ImGui::SameLine();
+
+                        ImGui::PushStyleColor(ImGuiCol_Button, theme.green);
+                        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(10, 20, 14, 255));
+                        if (is_busy) ImGui::BeginDisabled();
+                        if (ImGui::SmallButton(tr(lang, "Watch##CommWatch", "Assistir##CommWatch", "Ver##CommWatch"))) {
+                            start_download_and_play_replay(state.profile.server_host, rep, lang);
+                        }
+                        if (is_busy) ImGui::EndDisabled();
+                        ImGui::PopStyleColor(2);
+                        ImGui::Separator();
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndTabItem();
             }
+            ImGui::EndTabBar();
         }
-        ImGui::EndChild();
 
         ImGui::Spacing();
-        if (ImGui::Button(tr(lang, "Close##RepClose", "Fechar##RepClose", "Cerrar##RepClose"), ImVec2(120.0f, 34.0f))) {
+        if (ImGui::Button(tr(lang, "Close##RepClose", "Fechar##RepClose", "Cerrar##RepClose"), ImVec2(120.0f, 32.0f))) {
             scanned = false;
             state.active_modal = ModalType::None;
             ImGui::CloseCurrentPopup();
+        }
+        if (!status_copy.empty()) {
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
+            ImGui::TextColored(status_err ? theme.red : theme.accent, "%s", status_copy.c_str());
         }
         ImGui::EndPopup();
     } else {
