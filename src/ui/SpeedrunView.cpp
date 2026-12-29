@@ -301,7 +301,7 @@ void render_speedrun_view(
         const uint64_t elapsed_ms = state.speedrun_timer.elapsed_ms();
         const std::string time_str = core::format_run_time_ms(elapsed_ms);
         const ImVec2 tbox0 = ImGui::GetCursorScreenPos();
-        const float tbox_h = std::round(64.0f * ui_scale);
+        const float tbox_h = std::round(52.0f * ui_scale);
         dl->AddRectFilled(tbox0, ImVec2(tbox0.x + inner_w, tbox0.y + tbox_h), to_imu32(theme.bar_bg), 8.0f);
         dl->AddRect(
             tbox0,
@@ -331,7 +331,7 @@ void render_speedrun_view(
         // Timer buttons row
         const float btn_gap = 6.0f;
         const float half_w = (inner_w - btn_gap) * 0.5f;
-        const float btn_h = std::round(32.0f * ui_scale);
+        const float btn_h = std::round(28.0f * ui_scale);
 
         if (state.speedrun_timer.running) {
             if (action_pill_button("##SrPause", tr(lang, "Pause", "Pausar", "Pausar"), ImVec2(half_w, btn_h), theme.red, IM_COL32(255, 255, 255, 255), theme)) {
@@ -459,7 +459,7 @@ void render_speedrun_view(
         // Local / Global scope toggle + Refresh on the right
         const float scope_btn_w = std::round(64.0f * ui_scale);
         const float refresh_w = std::round(78.0f * ui_scale);
-        const float right_group_w = scope_btn_w * 2.0f + (is_global ? (refresh_w + 4.0f) : 0.0f) + 4.0f;
+        const float right_group_w = scope_btn_w * 2.0f + (is_global ? (refresh_w + 4.0f) : 0.0f) + 12.0f;
         const float cur_right = ImGui::GetWindowContentRegionMax().x - right_group_w;
         if (cur_right > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 8.0f) {
             ImGui::SameLine(cur_right);
@@ -568,11 +568,12 @@ void render_speedrun_view(
                 ImGuiTableFlags_SizingStretchProp;
 
             const int col_count = is_global ? 5 : 6;
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8.0f, 5.0f));
             if (ImGui::BeginTable("##SpeedrunTable", col_count, tbl_flags, ImVec2(0.0f, ImGui::GetContentRegionAvail().y))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 34.0f * ui_scale);
-                ImGui::TableSetupColumn(tr(lang, "Runner", "Jogador", "Jugador"), ImGuiTableColumnFlags_WidthStretch, 1.35f);
-                ImGui::TableSetupColumn(tr(lang, "Game", "Jogo", "Juego"), ImGuiTableColumnFlags_WidthStretch, 1.45f);
+                ImGui::TableSetupColumn(tr(lang, "Runner", "Jogador", "Jugador"), ImGuiTableColumnFlags_WidthStretch, 1.45f);
+                ImGui::TableSetupColumn(tr(lang, "Game", "Jogo", "Juego"), ImGuiTableColumnFlags_WidthStretch, 1.40f);
                 ImGui::TableSetupColumn(tr(lang, "Cat.", "Cat.", "Cat."), ImGuiTableColumnFlags_WidthFixed, 78.0f * ui_scale);
                 ImGui::TableSetupColumn(tr(lang, "Time", "Tempo", "Tiempo"), ImGuiTableColumnFlags_WidthFixed, 108.0f * ui_scale);
                 if (!is_global) {
@@ -650,6 +651,7 @@ void render_speedrun_view(
 
                 ImGui::EndTable();
             }
+            ImGui::PopStyleVar();
         }
     }
     ImGui::EndChild();
@@ -692,10 +694,12 @@ void render_speedrun_view(
         // List of PB cards
         ImGui::BeginChild("##SrPBList", ImVec2(0.0f, ImGui::GetContentRegionAvail().y), false);
         if (best_by_key.empty()) {
-            ImGui::TextColored(theme.muted, "%s", tr(lang,
+            ImGui::PushStyleColor(ImGuiCol_Text, theme.muted);
+            ImGui::TextWrapped("%s", tr(lang,
                 "Your best time per game and category will appear here.",
                 "Seu melhor tempo por jogo e categoria aparecerá aqui.",
                 "Tu mejor tiempo por juego y categoría aparecerá aquí."));
+            ImGui::PopStyleColor();
         } else {
             for (const auto& [key, entry] : best_by_key) {
                 const float card_w = ImGui::GetContentRegionAvail().x;

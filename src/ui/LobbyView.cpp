@@ -1931,29 +1931,43 @@ void render_lobby_dashboard(
 
                 // Create Tournament box
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.card_bg);
-                if (ImGui::BeginChild("##CreateTourneyBox", ImVec2(0.0f, 124.0f), true)) {
-                    ImGui::TextColored(theme.text, "%s", tr(lang, "Create Single-Elimination Tournament", "Criar Torneio Mata-Mata", "Crear Torneo Eliminacion Directa"));
+                const float create_box_h = std::round(108.0f * ui_scale);
+                if (ImGui::BeginChild("##CreateTourneyBox", ImVec2(0.0f, create_box_h), true)) {
+                    ImGui::TextColored(theme.text, "%s", tr(lang, "Create Single-Elimination Tournament", "Criar Torneio Mata-Mata", "Crear Torneo Eliminación Directa"));
                     ImGui::Spacing();
-                    ImGui::SetNextItemWidth(std::clamp(content_w * 0.24f, 150.0f, 260.0f));
+                    const float inner_w = ImGui::GetContentRegionAvail().x;
+                    const float field_gap = 8.0f;
+                    const float name_w = std::floor((inner_w - field_gap) * 0.48f);
+                    const float game_w = std::max(120.0f, inner_w - name_w - field_gap);
+                    ImGui::SetNextItemWidth(name_w);
                     ImGui::InputTextWithHint("##TnName", tr(lang, "Tournament name...", "Nome do torneio...", "Nombre del torneo..."), state.tourney_create_name, sizeof(state.tourney_create_name));
-                    ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::SetNextItemWidth(std::clamp(content_w * 0.24f, 160.0f, 280.0f));
+                    ImGui::SameLine(0.0f, field_gap);
+                    ImGui::SetNextItemWidth(game_w);
                     ImGui::InputTextWithHint("##TnGame", tr(lang, "Game (e.g. UMK3)...", "Jogo (ex: UMK3)...", "Juego (ej: UMK3)..."), state.tourney_create_game, sizeof(state.tourney_create_game));
-                    ImGui::SameLine(0.0f, 8.0f);
-                    static constexpr const char* kSizes[] = {"4 Players", "8 Players", "16 Players"};
-                    static constexpr int kSizeVals[] = {4, 8, 16};
-                    ImGui::SetNextItemWidth(115.0f);
-                    ImGui::Combo("##TnSize", &state.tourney_create_max_idx, kSizes, 3);
-                    ImGui::SameLine(0.0f, 8.0f);
-                    static constexpr const char* kModes[] = {"P2P", "RELAY"};
-                    ImGui::SetNextItemWidth(85.0f);
-                    ImGui::Combo("##TnMode", &state.tourney_create_mode_idx, kModes, 2);
-                    ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::SetNextItemWidth(80.0f);
-                    ImGui::SliderInt("Delay##TnDel", &state.tourney_create_delay, 0, 7);
 
                     ImGui::Spacing();
-                    if (ImGui::Button(tr(lang, "Create Tournament##TnCreateBtn", "Criar Torneio##TnCreateBtn", "Crear Torneo##TnCreateBtn"), ImVec2(170.0f, 28.0f))) {
+                    const char* kSizes[] = {
+                        tr(lang, "4 Players", "4 Jogadores", "4 Jugadores"),
+                        tr(lang, "8 Players", "8 Jogadores", "8 Jugadores"),
+                        tr(lang, "16 Players", "16 Jogadores", "16 Jugadores")
+                    };
+                    static constexpr int kSizeVals[] = {4, 8, 16};
+                    ImGui::SetNextItemWidth(std::round(135.0f * ui_scale));
+                    ImGui::Combo("##TnSize", &state.tourney_create_max_idx, kSizes, 3);
+                    ImGui::SameLine(0.0f, field_gap);
+                    static constexpr const char* kModes[] = {"P2P", "RELAY"};
+                    ImGui::SetNextItemWidth(std::round(95.0f * ui_scale));
+                    ImGui::Combo("##TnMode", &state.tourney_create_mode_idx, kModes, 2);
+                    ImGui::SameLine(0.0f, field_gap);
+                    ImGui::SetNextItemWidth(std::round(150.0f * ui_scale));
+                    ImGui::SliderInt("##TnDel", &state.tourney_create_delay, 0, 7, tr(lang, "Delay: %d f", "Delay: %d f", "Delay: %d f"));
+                    ImGui::SameLine(0.0f, field_gap);
+                    const float btn_w = std::round(170.0f * ui_scale);
+                    const float right_x = ImGui::GetWindowContentRegionMax().x - btn_w;
+                    if (right_x > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + field_gap) {
+                        ImGui::SetCursorPosX(right_x);
+                    }
+                    if (ImGui::Button(tr(lang, "Create Tournament##TnCreateBtn", "Criar Torneio##TnCreateBtn", "Crear Torneo##TnCreateBtn"), ImVec2(btn_w, 0.0f))) {
                         const std::string tname = state.tourney_create_name[0] ? state.tourney_create_name : "Super Bbattle Cup";
                         const std::string tgame = state.tourney_create_game[0] ? state.tourney_create_game : "Ultimate Mortal Kombat 3";
                         const int max_p = kSizeVals[std::clamp(state.tourney_create_max_idx, 0, 2)];
@@ -2171,8 +2185,16 @@ void render_lobby_dashboard(
                     const ImVec4 dot_col = online_p
                         ? (online_p->status == PlayerStatus::Playing ? ImVec4(0.98f, 0.78f, 0.22f, 1.0f) : theme.green)
                         : theme.muted;
-                    ImGui::TextColored(dot_col, "*");
-                    ImGui::SameLine(0.0f, 5.0f);
+                    const ImVec2 dot_pos = ImGui::GetCursorScreenPos();
+                    const float dot_r = std::max(3.5f, std::round(4.0f * ui_scale));
+                    const float line_mid_y = dot_pos.y + ImGui::GetTextLineHeight() * 0.5f;
+                    ImGui::GetWindowDrawList()->AddCircleFilled(
+                        ImVec2(dot_pos.x + dot_r + 1.0f, line_mid_y),
+                        dot_r,
+                        to_imu32(dot_col)
+                    );
+                    ImGui::Dummy(ImVec2(dot_r * 2.0f + 4.0f, ImGui::GetTextLineHeight()));
+                    ImGui::SameLine(0.0f, 4.0f);
                     if (unread > 0) {
                         ImGui::TextColored(theme.accent, "%s [%d]", fname.c_str(), unread);
                     } else {
