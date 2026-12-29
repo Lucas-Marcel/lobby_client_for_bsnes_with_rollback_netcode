@@ -76,6 +76,8 @@ private:
     bool m_offline_emu_speedrun_active = false;
     bool m_offline_emu_speedrun_saved = false;
     std::string m_speedrun_result_path;
+    std::string m_match_result_path;
+    bool m_match_result_reported = false;
     bool m_sr_f9_was_down = false;
     bool m_sr_f10_was_down = false;
     bool m_sr_f11_was_down = false;

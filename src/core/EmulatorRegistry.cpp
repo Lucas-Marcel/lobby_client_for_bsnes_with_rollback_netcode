@@ -416,6 +416,9 @@ bool EmulatorRegistry::launch_netplay(
         if (!params.replay_out_path.empty()) {
             args += " --replay-out=\"" + sanitize_arg(params.replay_out_path) + "\"";
         }
+        if (!params.match_detect_args.empty()) {
+            args += " " + params.match_detect_args;
+        }
     }
     return spawn_process(cfg.executable_path, args, out_error, out_process_handle);
 }

@@ -1,0 +1,37 @@
+{
+  "rules": [
+    {
+      "id": "umk3_snes",
+      "name": "Ultimate Mortal Kombat 3",
+      "match": [
+        "ultimate mortal kombat 3",
+        "umk3"
+      ],
+      "enabled": true,
+      "mode": "hp_ko",
+      "p1_hp_addr": "0x7E3898",
+      "p2_hp_addr": "0x7E36D4",
+      "max_hp": 166,
+      "rounds_to_win": 2,
+      "min_active_frames": 180,
+      "note": "SNES WRAM health bytes (documented 0x7E3898 P1 / 0x7E36D4 P2). Adjust if your ROM revision/hack uses different offsets."
+    },
+    {
+      "id": "mk2_snes",
+      "name": "Mortal Kombat II",
+      "match": [
+        "mortal kombat ii",
+        "mortal kombat 2",
+        "mk2"
+      ],
+      "enabled": false,
+      "mode": "hp_ko",
+      "p1_hp_addr": "0x000000",
+      "p2_hp_addr": "0x000000",
+      "max_hp": 166,
+      "rounds_to_win": 2,
+      "min_active_frames": 180,
+      "note": "Disabled until verified WRAM addresses for your exact MK2 ROM revision are filled in. Falls back to manual I Won / I Lost."
+    }
+  ]
+}

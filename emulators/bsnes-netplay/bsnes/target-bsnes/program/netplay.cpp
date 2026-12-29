@@ -129,6 +129,108 @@ struct ReplayPlayer {
 };
 
 ReplayRecorder g_replayRecorder;
+
+struct MatchAutoDetector {
+    uint32 frames = 0;
+    uint32 p1Wins = 0;
+    uint32 p2Wins = 0;
+    bool roundActive = false;
+    bool finished = false;
+    bool prevP1RoundsInit = false;
+    bool prevP2RoundsInit = false;
+    uint8 prevP1Rounds = 0;
+    uint8 prevP2Rounds = 0;
+
+    auto reset() -> void {
+        frames = 0;
+        p1Wins = 0;
+        p2Wins = 0;
+        roundActive = false;
+        finished = false;
+        prevP1RoundsInit = false;
+        prevP2RoundsInit = false;
+        prevP1Rounds = 0;
+        prevP2Rounds = 0;
+    }
+
+    auto emitWinner(Program& prog, const char* winner) -> void {
+        if(finished || !prog.matchResultPath) return;
+        finished = true;
+        string content = {
+            "winner=", winner, "\n",
+            "frames=", frames, "\n",
+            "p1_wins=", p1Wins, "\n",
+            "p2_wins=", p2Wins, "\n"
+        };
+        string tmpPath = {prog.matchResultPath, ".tmp"};
+        if(file::write(tmpPath, content)) {
+            file::move(tmpPath, prog.matchResultPath);
+        } else {
+            file::write(prog.matchResultPath, content);
+        }
+        prog.showMessage({"AUTO-DETECT: ", winner, " WINS!"});
+    }
+
+    auto tick(Program& prog) -> void {
+        if(finished || !prog.matchResultPath || !emulator || !emulator->loaded()) return;
+        ++frames;
+        if(frames < prog.matchMinFrames) return;
+
+        // Mode 1: explicit round win counters
+        if(prog.matchP1RoundsAddr != 0 && prog.matchP2RoundsAddr != 0) {
+            const uint8 r1 = emulator->read(prog.matchP1RoundsAddr);
+            const uint8 r2 = emulator->read(prog.matchP2RoundsAddr);
+            if(!prevP1RoundsInit || !prevP2RoundsInit) {
+                prevP1Rounds = r1;
+                prevP2Rounds = r2;
+                prevP1RoundsInit = true;
+                prevP2RoundsInit = true;
+                return;
+            }
+            p1Wins = r1;
+            p2Wins = r2;
+            if(r1 >= prog.matchRoundsToWin && r1 > prevP1Rounds && r1 <= 5) {
+                emitWinner(prog, "P1");
+            } else if(r2 >= prog.matchRoundsToWin && r2 > prevP2Rounds && r2 <= 5) {
+                emitWinner(prog, "P2");
+            }
+            prevP1Rounds = r1;
+            prevP2Rounds = r2;
+            return;
+        }
+
+        // Mode 2: HP KO detection (works with just P1/P2 HP bytes)
+        if(prog.matchP1HpAddr != 0 && prog.matchP2HpAddr != 0) {
+            const uint8 hp1 = emulator->read(prog.matchP1HpAddr);
+            const uint8 hp2 = emulator->read(prog.matchP2HpAddr);
+            const uint32 maxHp = prog.matchMaxHp ? prog.matchMaxHp : 166u;
+            const uint32 activeThresh = max(1u, maxHp / 2u);
+            if(!roundActive) {
+                if(hp1 >= activeThresh && hp1 <= maxHp && hp2 >= activeThresh && hp2 <= maxHp) {
+                    roundActive = true;
+                }
+                return;
+            }
+            // Wait until a valid KO (one drops to 0 while the other is alive & within maxHp)
+            if(hp1 == 0 && hp2 > 0 && hp2 <= maxHp) {
+                roundActive = false;
+                ++p2Wins;
+                prog.showMessage({"Round -> P2 (", p1Wins, "-", p2Wins, ")"});
+                if(p2Wins >= prog.matchRoundsToWin) {
+                    emitWinner(prog, "P2");
+                }
+            } else if(hp2 == 0 && hp1 > 0 && hp1 <= maxHp) {
+                roundActive = false;
+                ++p1Wins;
+                prog.showMessage({"Round -> P1 (", p1Wins, "-", p2Wins, ")"});
+                if(p1Wins >= prog.matchRoundsToWin) {
+                    emitWinner(prog, "P1");
+                }
+            }
+        }
+    }
+};
+MatchAutoDetector g_matchDetector;
 ReplayPlayer g_replayPlayer;
 uint16_t g_offlineReplayButtons[2] = {0, 0};
 bool g_offlineReplayRecording = false;
@@ -175,6 +277,7 @@ auto Program::netplayStart(uint16 port, uint8 local, uint8 rollback, uint8 delay
         // so replays work across process restarts and on other machines.
         const serializer portableInit = emulator->serialize(1);
         g_replayRecorder.start(replayRecordPath, rGame, rP1, rP2, portableInit.size() > 0 ? portableInit : initSerial);
+        g_matchDetector.reset();
     }
 
     netplay.config.num_players = numPlayers;
@@ -600,6 +703,7 @@ auto Program::netplayRun() -> bool {
                 const uint16_t rb1 = (uint16_t)netplay.inputs[0].u.value;
                 const uint16_t rb2 = (netplay.config.num_players > 1) ? (uint16_t)netplay.inputs[1].u.value : 0;
                 g_replayRecorder.recordFrame(rb1, rb2);
+                g_matchDetector.tick(*this);
             }
             break;
         }

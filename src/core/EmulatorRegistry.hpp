@@ -38,6 +38,7 @@ struct NetplayLaunchParams {
     bool spectate_mode = false;
     std::string viewer_name;
     std::string replay_out_path;
+    std::string match_detect_args;
 };
 
 /// Manages registered emulators (bsnes, MAME, custom), persists them to JSON,

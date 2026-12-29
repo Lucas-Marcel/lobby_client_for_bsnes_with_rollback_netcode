@@ -363,6 +363,14 @@ public:
   uint8 netplayLastDelay = 0;
   string replayRecordPath;
   string replayPlayPath;
+  string matchResultPath;
+  uint32 matchP1HpAddr = 0;
+  uint32 matchP2HpAddr = 0;
+  uint32 matchP1RoundsAddr = 0;
+  uint32 matchP2RoundsAddr = 0;
+  uint32 matchRoundsToWin = 2;
+  uint32 matchMaxHp = 166;
+  uint32 matchMinFrames = 180;
   bool replayActive = false;
   vector<string> netplayPeers;
   uint stressTestFrameLimit = 0;

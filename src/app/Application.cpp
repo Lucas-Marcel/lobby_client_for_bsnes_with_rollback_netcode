@@ -540,6 +540,68 @@ bool Application::init(const std::string& title, int width, int height) {
             params.replay_out_path = (rep_dir / (std::string(ts_buf) + "_" + safe_part(gstem) + "_" + safe_part(params.p1_name) + "_vs_" + safe_part(params.p2_name) + ".sbrep")).string();
         }
 
+        // Load per-game automatic win/loss detection rule (assets/match_rules.json)
+        m_match_result_path.clear();
+        m_match_result_reported = false;
+        if (m_lobby.koth_room.active) {
+            const std::string gstem = std::filesystem::path(info.game).stem().string();
+            std::string gl = gstem;
+            for (char& c : gl) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            std::error_code ec;
+            const auto rules_path = std::filesystem::current_path(ec) / "assets" / "match_rules.json";
+            std::ifstream rf(rules_path);
+            if (!rf.is_open()) {
+                const auto alt = core::speedruns_file_path().parent_path() / "assets" / "match_rules.json";
+                rf.open(alt);
+            }
+            if (rf.is_open()) {
+                try {
+                    const auto j = nlohmann::json::parse(rf);
+                    if (j.contains("rules") && j["rules"].is_array()) {
+                        for (const auto& rule : j["rules"]) {
+                            if (!rule.value("enabled", false)) continue;
+                            bool matched = false;
+                            if (rule.contains("match") && rule["match"].is_array()) {
+                                for (const auto& m : rule["match"]) {
+                                    if (!m.is_string()) continue;
+                                    std::string ml = m.get<std::string>();
+                                    for (char& c : ml) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                    if (!ml.empty() && gl.find(ml) != std::string::npos) {
+                                        matched = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!matched) continue;
+                            const auto out_path = core::speedruns_file_path().parent_path() / "match_result.txt";
+                            std::filesystem::remove(out_path, ec);
+                            m_match_result_path = out_path.string();
+                            std::string margs = "--match-result-out=\"" + m_match_result_path + "\"";
+                            if (rule.contains("p1_hp_addr") && rule["p1_hp_addr"].is_string()) {
+                                margs += " --match-rule-p1-hp=" + rule["p1_hp_addr"].get<std::string>();
+                            }
+                            if (rule.contains("p2_hp_addr") && rule["p2_hp_addr"].is_string()) {
+                                margs += " --match-rule-p2-hp=" + rule["p2_hp_addr"].get<std::string>();
+                            }
+                            if (rule.contains("p1_rounds_addr") && rule["p1_rounds_addr"].is_string()) {
+                                margs += " --match-rule-p1-rounds=" + rule["p1_rounds_addr"].get<std::string>();
+                            }
+                            if (rule.contains("p2_rounds_addr") && rule["p2_rounds_addr"].is_string()) {
+                                margs += " --match-rule-p2-rounds=" + rule["p2_rounds_addr"].get<std::string>();
+                            }
+                            margs += " --match-rule-rounds=" + std::to_string(rule.value("rounds_to_win", 2));
+                            margs += " --match-rule-max-hp=" + std::to_string(rule.value("max_hp", 166));
+                            margs += " --match-rule-min-frames=" + std::to_string(rule.value("min_active_frames", 180));
+                            params.match_detect_args = std::move(margs);
+                            push_system_chat("Auto-detecção de vitória/derrota ativada para: " + rule.value("name", gstem));
+                            break;
+                        }
+                    }
+                } catch (...) {
+                }
+            }
+        }
+
         // Pre-punch NAT pinhole / register with UDP relay before spawning the emulator
         netcode::LobbyClient::punch_peer(
             info.local_port,
@@ -724,7 +786,31 @@ void Application::update(double /*dt_seconds*/) {
     if (ust == netcode::UpdateState::ReadyToRestart) {
         m_running = false;
     }
+    // Poll automatic KOTH / Crew Battle win/loss result written by bsnes
+    if (!m_match_result_path.empty() && !m_match_result_reported && m_lobby.koth_room.active) {
+        std::ifstream mf(m_match_result_path);
+        if (mf.is_open()) {
+            std::string line;
+            std::string winner;
+            while (std::getline(mf, line)) {
+                if (line.rfind("winner=", 0) == 0) {
+                    winner = line.substr(7);
+                    while (!winner.empty() && (winner.back() == '\r' || winner.back() == '\n' || winner.back() == ' ')) {
+                        winner.pop_back();
+                    }
+                }
+            }
+            if (winner == "P1" || winner == "P2") {
+                m_match_result_reported = true;
+                m_lobby_client.send_koth_report(winner, false);
+                push_system_chat("Auto-detecção: " + winner + " venceu! Resultado enviado automaticamente para a sala.");
+            }
+        }
+    }
+
     if (core::EmulatorRegistry::poll_process_exited(m_active_emu_process)) {
+        m_match_result_path.clear();
+        m_match_result_reported = false;
         close_chat_bridge();
         m_voice.stop();
         m_lobby_client.set_in_match(false);

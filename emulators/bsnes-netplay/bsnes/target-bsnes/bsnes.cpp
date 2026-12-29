@@ -80,6 +80,22 @@ auto nall::main(Arguments arguments) -> void {
       program.replayRecordPath = argument.trimLeft("--replay-out=", 1L).trim("\"", "\"");
     } else if(argument.beginsWith("--replay=")) {
       program.replayPlayPath = argument.trimLeft("--replay=", 1L).trim("\"", "\"");
+    } else if(argument.beginsWith("--match-result-out=")) {
+      program.matchResultPath = argument.trimLeft("--match-result-out=", 1L).trim("\"", "\"");
+    } else if(argument.beginsWith("--match-rule-p1-hp=")) {
+      program.matchP1HpAddr = (uint32)argument.trimLeft("--match-rule-p1-hp=", 1L).hex();
+    } else if(argument.beginsWith("--match-rule-p2-hp=")) {
+      program.matchP2HpAddr = (uint32)argument.trimLeft("--match-rule-p2-hp=", 1L).hex();
+    } else if(argument.beginsWith("--match-rule-p1-rounds=")) {
+      program.matchP1RoundsAddr = (uint32)argument.trimLeft("--match-rule-p1-rounds=", 1L).hex();
+    } else if(argument.beginsWith("--match-rule-p2-rounds=")) {
+      program.matchP2RoundsAddr = (uint32)argument.trimLeft("--match-rule-p2-rounds=", 1L).hex();
+    } else if(argument.beginsWith("--match-rule-rounds=")) {
+      program.matchRoundsToWin = max(1u, (uint32)argument.trimLeft("--match-rule-rounds=", 1L).natural());
+    } else if(argument.beginsWith("--match-rule-max-hp=")) {
+      program.matchMaxHp = max(1u, (uint32)argument.trimLeft("--match-rule-max-hp=", 1L).natural());
+    } else if(argument.beginsWith("--match-rule-min-frames=")) {
+      program.matchMinFrames = (uint32)argument.trimLeft("--match-rule-min-frames=", 1L).natural();
     } else if(inode::exists(argument)) {
       //game without option
       program.gameQueue.append({"Auto;", argument});
